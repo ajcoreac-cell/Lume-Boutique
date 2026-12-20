@@ -205,7 +205,7 @@ export default function Admin() {
     cargarTodo();
   }
 
-   async function toggleDestacado(prod) {
+  async function toggleDestacado(prod) {
     const { error } = await supabase
       .from('productos')
       .update({ destacado: !prod.destacado })
@@ -374,7 +374,7 @@ export default function Admin() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 overflow-x-hidden">
+    <div className="min-h-screen bg-stone-50 overflow-x-hidden text-left">
       <header className="bg-white border-b border-stone-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30 print:hidden">
         <div className="flex items-center gap-3 min-w-0">
           <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-lg hover:bg-stone-100 shrink-0">
@@ -491,11 +491,11 @@ export default function Admin() {
             <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden divide-y divide-stone-100">
               {productos.map((p) => (
                 <div key={p.id} className="p-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
                       {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" className="w-full h-full object-cover" />)}
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 text-left">
                       <p className="font-semibold text-sm truncate">{p.nombre}</p>
                       <p className="text-xs text-stone-500">Costo: C$ {p.costo_compra} · Venta: <b className="text-rose-600">C$ {p.precio_venta}</b> · Stock: {p.stock}</p>
                     </div>
@@ -560,7 +560,7 @@ export default function Admin() {
               ) : (
                 clientes.map((c) => (
                   <div key={c.id} className="p-3 flex items-center justify-between text-sm">
-                    <div className="min-w-0">
+                    <div className="min-w-0 text-left">
                       <p className="font-semibold truncate">{c.nombre}</p>
                       <p className="text-xs text-stone-500 truncate">{c.telefono || 'Sin teléfono'} {c.direccion ? `· ${c.direccion}` : ''}</p>
                     </div>
@@ -659,7 +659,7 @@ export default function Admin() {
                   <div className="divide-y bg-white rounded-lg border mt-2">
                     {itemsFactura.map((i) => (
                       <div key={i.uid} className="p-2.5 flex items-center justify-between gap-2 text-sm">
-                        <div className="min-w-0">
+                        <div className="min-w-0 text-left">
                           <p className="font-medium truncate">{i.producto_nombre}</p>
                           <p className="text-xs text-stone-500">
                             {i.cantidad} × C$ {i.precio_unitario.toFixed(2)} = <b>C$ {(i.cantidad * i.precio_unitario).toFixed(2)}</b>
@@ -741,7 +741,7 @@ export default function Admin() {
               ) : (
                 facturas.map((f) => (
                   <div key={f.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div className="min-w-0">
+                    <div className="min-w-0 text-left">
                       <p className="font-semibold truncate">
                         Factura #{String(f.numero).padStart(4, '0')} · {f.clientes?.nombre || 'Contado'}
                       </p>
@@ -814,7 +814,7 @@ export default function Admin() {
               </div>
             </div>
 
-            <div className="text-xs space-y-0.5">
+            <div className="text-xs space-y-0.5 text-left">
               <p><b>Cliente:</b> {facturaVista.clientes?.nombre || 'Cliente contado'}</p>
               {facturaVista.clientes?.telefono && <p><b>Tel:</b> {facturaVista.clientes.telefono}</p>}
               {facturaVista.clientes?.direccion && <p><b>Dirección:</b> {facturaVista.clientes.direccion}</p>}
@@ -834,7 +834,7 @@ export default function Admin() {
               <tbody className="divide-y">
                 {(facturaVista.ventas || []).map((v, idx) => (
                   <tr key={v.id || idx}>
-                    <td className="py-1.5 pr-2">{v.producto_nombre}</td>
+                    <td className="py-1.5 pr-2 text-left">{v.producto_nombre}</td>
                     <td className="py-1.5 text-center">{v.cantidad}</td>
                     <td className="py-1.5 text-right">C$ {Number(v.precio_unitario).toFixed(2)}</td>
                     <td className="py-1.5 text-right font-medium">
