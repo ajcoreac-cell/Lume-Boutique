@@ -80,10 +80,14 @@ export default function Catalogo() {
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-stone-200">
         <div className="max-w-6xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="w-6 h-6 text-rose-600" />
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/logo.png"
+              alt={STORE_NAME}
+              className="h-9 w-auto object-contain rounded-lg"
+            />
             <h1 className="text-xl font-bold tracking-tight">{STORE_NAME}</h1>
-          </div>
+        </div>
 
           <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
