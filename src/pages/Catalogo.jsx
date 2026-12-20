@@ -14,6 +14,7 @@ export default function Catalogo() {
   const [categorias, setCategorias] = useState([]);
   const [categoriaActiva, setCategoriaActiva] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
+  const [ordenCatalogo, setOrdenCatalogo] = useState('destacados');
   const [cargando, setCargando] = useState(true);
   const [productoModal, setProductoModal] = useState(null);
   const [mediaIndex, setMediaIndex] = useState(0);
@@ -92,6 +93,7 @@ export default function Catalogo() {
         {
           clave,
           id: prod.id,
+          codigo: prod.codigo || '',
           nombre: prod.nombre,
           precio: Number(prod.precio_venta),
           talla: talla || '',
@@ -126,6 +128,7 @@ export default function Catalogo() {
 
     const lineas = carrito.map((i, idx) => {
       const extras = [
+        i.codigo ? `Cód: ${i.codigo}` : null,
         i.talla ? `Talla: ${i.talla}` : null,
         i.color ? `Color: ${i.color}` : null,
       ].filter(Boolean).join(', ');
@@ -136,11 +139,36 @@ export default function Catalogo() {
     window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(mensaje)}`, '_blank');
   }
 
-  const filtrados = productos.filter((p) => {
-    const coincideCat = categoriaActiva === 'todas' || p.categoria_id === categoriaActiva;
-    const coincideBusq = p.nombre.toLowerCase().includes(busqueda.toLowerCase());
-    return coincideCat && coincideBusq;
-  });
+  const filtrados = [...productos]
+    .filter((p) => {
+      const q = busqueda.trim().toLowerCase();
+      const coincideCat = categoriaActiva === 'todas' || p.categoria_id === categoriaActiva;
+      const coincideBusq =
+        !q ||
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.codigo || '').toLowerCase().includes(q);
+      return coincideCat && coincideBusq;
+    })
+    .sort((a, b) => {
+      switch (ordenCatalogo) {
+        case 'az':
+          return (a.nombre || '').localeCompare(b.nombre || '');
+        case 'za':
+          return (b.nombre || '').localeCompare(a.nombre || '');
+        case 'recientes':
+          return new Date(b.creado_en) - new Date(a.creado_en);
+        case 'precio_asc':
+          return (Number(a.precio_venta) || 0) - (Number(b.precio_venta) || 0);
+        case 'precio_desc':
+          return (Number(b.precio_venta) || 0) - (Number(a.precio_venta) || 0);
+        case 'destacados':
+        default:
+          if (Boolean(b.destacado) !== Boolean(a.destacado)) {
+            return b.destacado ? 1 : -1;
+          }
+          return (a.nombre || '').localeCompare(b.nombre || '');
+      }
+    });
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
@@ -171,15 +199,29 @@ export default function Catalogo() {
         </div>
 
         <div className="max-w-6xl mx-auto px-4 pb-3 space-y-3">
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Buscar prenda..."
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm bg-stone-100 rounded-full focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1 sm:max-w-xs min-w-0">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Buscar prenda o código..."
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 text-sm bg-stone-100 rounded-full focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+            <select
+              value={ordenCatalogo}
+              onChange={(e) => setOrdenCatalogo(e.target.value)}
+              className="px-3 py-2 text-sm bg-stone-100 rounded-full focus:outline-none focus:ring-2 focus:ring-rose-500 shrink-0"
+            >
+              <option value="destacados">Destacados (A–Z)</option>
+              <option value="az">Nombre (A–Z)</option>
+              <option value="za">Nombre (Z–A)</option>
+              <option value="recientes">Más recientes</option>
+              <option value="precio_asc">Precio: menor a mayor</option>
+              <option value="precio_desc">Precio: mayor a menor</option>
+            </select>
           </div>
 
           <div className="flex gap-2 overflow-x-auto no-scrollbar">
@@ -351,7 +393,10 @@ export default function Catalogo() {
                   </div>
 
                   <div className="p-3 text-left">
-                    <p className="text-xs text-stone-400">{prod.categorias?.nombre || 'General'}</p>
+                    <p className="text-[11px] text-stone-400 truncate">
+                      {prod.categorias?.nombre || 'General'}
+                      {prod.codigo ? ` · ${prod.codigo}` : ''}
+                    </p>
                     <h2 className="font-semibold text-sm line-clamp-2 leading-snug mt-0.5 min-h-[2.5rem]">
                       {prod.nombre}
                     </h2>
@@ -450,7 +495,10 @@ export default function Catalogo() {
               <div>
                 <div className="flex justify-between items-start">
                   <div>
-                    <p className="text-xs text-stone-400">{productoModal.categorias?.nombre || 'General'}</p>
+                    <p className="text-xs text-stone-400">
+                      {productoModal.categorias?.nombre || 'General'}
+                      {productoModal.codigo ? ` · Cód: ${productoModal.codigo}` : ''}
+                    </p>
                     <h2 className="text-xl font-bold mt-0.5">{productoModal.nombre}</h2>
                   </div>
                   <button onClick={() => setProductoModal(null)} className="p-1 rounded-full hover:bg-stone-100">
@@ -561,7 +609,11 @@ export default function Catalogo() {
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-sm truncate">{item.nombre}</p>
                       <p className="text-xs text-stone-500">
-                        {[item.talla && `Talla: ${item.talla}`, item.color && `Color: ${item.color}`]
+                        {[
+                          item.codigo && `Cód: ${item.codigo}`,
+                          item.talla && `Talla: ${item.talla}`,
+                          item.color && `Color: ${item.color}`,
+                        ]
                           .filter(Boolean)
                           .join(' · ') || 'Estándar'}
                       </p>
