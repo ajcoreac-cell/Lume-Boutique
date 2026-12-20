@@ -25,9 +25,21 @@ export default function Catalogo() {
   const [carrito, setCarrito] = useState([]);
   const [carritoAbierto, setCarritoAbierto] = useState(false);
 
+  // Banner de artículos destacados
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const destacados = productos.filter((p) => p.destacado);
+
   useEffect(() => {
     cargarDatos();
   }, []);
+
+  useEffect(() => {
+    if (destacados.length <= 1) return;
+    const timer = setInterval(() => {
+      setBannerIndex((i) => (i + 1) % destacados.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [destacados.length]);
 
   async function cargarDatos() {
     setCargando(true);
@@ -194,8 +206,93 @@ export default function Catalogo() {
         </div>
       </header>
 
-      {/* Grid de productos */}
+      {/* Contenido principal */}
       <main className="max-w-6xl mx-auto px-4 py-6">
+        {/* Banner de artículos destacados */}
+        {destacados.length > 0 && (() => {
+          const item = destacados[bannerIndex % destacados.length];
+          const portada = item.producto_media?.[0];
+          return (
+            <div
+              onClick={() => abrirModal(item)}
+              className="relative mb-6 rounded-2xl overflow-hidden bg-stone-900 text-white shadow-md cursor-pointer h-48 sm:h-64 flex items-center"
+            >
+              {portada && (
+                portada.tipo === 'video' ? (
+                  <video
+                    src={portada.url}
+                    muted
+                    loop
+                    autoPlay
+                    playsInline
+                    className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                ) : (
+                  <img
+                    src={portada.url}
+                    alt={item.nombre}
+                    className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                )
+              )}
+              <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/40 to-transparent" />
+
+              <div className="relative z-10 p-5 sm:p-8 max-w-md space-y-1.5">
+                <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-600 text-white">
+                  ★ Destacado
+                </span>
+                <h2 className="text-xl sm:text-3xl font-bold leading-tight line-clamp-2">
+                  {item.nombre}
+                </h2>
+                <p className="text-lg sm:text-xl font-bold text-rose-300">
+                  C$ {Number(item.precio_venta).toFixed(2)}
+                </p>
+                <span className="inline-block mt-1 text-xs font-medium underline text-white/90">
+                  Ver prenda →
+                </span>
+              </div>
+
+              {destacados.length > 1 && (
+                <>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBannerIndex((i) => (i === 0 ? destacados.length - 1 : i - 1));
+                    }}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 z-10 bg-black/40 hover:bg-black/60 p-1.5 rounded-full text-white"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBannerIndex((i) => (i + 1) % destacados.length);
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 z-10 bg-black/40 hover:bg-black/60 p-1.5 rounded-full text-white"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex gap-1.5">
+                    {destacados.map((_, idx) => (
+                      <button
+                        key={idx}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBannerIndex(idx);
+                        }}
+                        className={`h-1.5 rounded-full transition-all ${
+                          idx === bannerIndex % destacados.length ? 'w-5 bg-white' : 'w-1.5 bg-white/50'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Grid de productos */}
         {cargando ? (
           <div className="text-center py-20 text-stone-500">Cargando catálogo...</div>
         ) : filtrados.length === 0 ? (
