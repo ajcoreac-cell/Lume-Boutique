@@ -74,8 +74,7 @@ export default function Admin() {
   async function cargarTodo() {
     const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
-      supabase.from('productos').select('*, categorias(nombre), producto_media(*)').order('creado_en', { ascending: false }),
-      supabase.from('clientes').select('*').order('nombre', { ascending: true }),
+supabase.from('productos').select('*, categorias(nombre), producto_media(*)').order('nombre', { ascending: true }),      supabase.from('clientes').select('*').order('nombre', { ascending: true }),
       supabase.from('ventas').select('*, clientes(nombre)').order('creado_en', { ascending: false }),
       supabase.from('facturas').select('*, clientes(nombre, telefono, direccion), ventas(*)').order('creado_en', { ascending: false }),
     ]);
