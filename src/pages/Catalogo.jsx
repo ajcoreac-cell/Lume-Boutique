@@ -348,7 +348,7 @@ export default function Catalogo() {
 
                   <div className="p-3 text-left">
                     <p className="text-xs text-stone-400">{prod.categorias?.nombre || 'General'}</p>
-                    <h2 className="font-semibold text-sm truncate mt-0.5">{prod.nombre}</h2>
+                    <h2 className="font-semibold text-sm line-clamp-2 leading-snug mt-0.5 min-h-[2.5rem]">{prod.nombre}</h2>
                     <div className="flex items-center justify-between mt-2">
                       <span className="font-bold text-rose-600">
                         C$ {Number(prod.precio_venta).toFixed(0)}
