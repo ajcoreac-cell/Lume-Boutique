@@ -28,6 +28,7 @@ export default function Admin() {
   // Producto (Crear / Editar)
   const [editandoId, setEditandoId] = useState(null);
   const [mediaActual, setMediaActual] = useState([]);
+  const [codigo, setCodigo] = useState('');
   const [nombre, setNombre] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [categoriaId, setCategoriaId] = useState('');
@@ -126,6 +127,7 @@ export default function Admin() {
   function limpiarFormProducto() {
     setEditandoId(null);
     setMediaActual([]);
+    setCodigo('');
     setNombre('');
     setDescripcion('');
     setCategoriaId('');
@@ -140,6 +142,7 @@ export default function Admin() {
   function iniciarEdicion(prod) {
     setEditandoId(prod.id);
     setMediaActual(prod.producto_media || []);
+    setCodigo(prod.codigo || '');
     setNombre(prod.nombre || '');
     setDescripcion(prod.descripcion || '');
     setCategoriaId(prod.categoria_id || '');
@@ -165,6 +168,7 @@ export default function Admin() {
     setGuardando(true);
 
     const payload = {
+      codigo: codigo.trim() || null,
       nombre: nombre.trim(),
       descripcion: descripcion.trim() || null,
       categoria_id: categoriaId || null,
@@ -267,13 +271,14 @@ export default function Admin() {
     if (!prod) return;
     const cant = Math.max(1, Number(selCantidad) || 1);
     const precio = Number(prod.precio_venta) || 0;
+    const nombreConCodigo = prod.codigo ? `${prod.nombre} (${prod.codigo})` : prod.nombre;
 
     setItemsFactura((prev) => [
       ...prev,
       {
         uid: `${Date.now()}_${Math.random()}`,
         producto_id: prod.id,
-        producto_nombre: prod.nombre,
+        producto_nombre: nombreConCodigo,
         cantidad: cant,
         costo_unitario: Number(prod.costo_compra) || 0,
         precio_unitario: precio,
@@ -315,7 +320,6 @@ export default function Admin() {
 
     if (facErr || !fac) return;
 
-    // Prorratea el descuento entre las prendas para que la ganancia en Reportes sea exacta
     const factor = subtotalFactura > 0 ? totalFacturaActual / subtotalFactura : 1;
 
     const filasVentas = itemsFactura.map((i) => ({
@@ -377,6 +381,7 @@ export default function Admin() {
       if (!q) return true;
       return (
         (p.nombre || '').toLowerCase().includes(q) ||
+        (p.codigo || '').toLowerCase().includes(q) ||
         (p.categorias?.nombre || '').toLowerCase().includes(q)
       );
     })
@@ -386,6 +391,8 @@ export default function Admin() {
           return (a.nombre || '').localeCompare(b.nombre || '');
         case 'za':
           return (b.nombre || '').localeCompare(a.nombre || '');
+        case 'codigo':
+          return (a.codigo || '').localeCompare(b.codigo || '');
         case 'recientes':
           return new Date(b.creado_en) - new Date(a.creado_en);
         case 'stock_asc':
@@ -484,6 +491,7 @@ export default function Admin() {
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" placeholder="Código (ej. BS03-8464)" value={codigo} onChange={(e) => setCodigo(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
                 <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
                   <option value="">Sin categoría</option>
@@ -513,7 +521,7 @@ export default function Admin() {
                 <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <label className="w-full min-w-0 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
+                <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
                   <Upload className="w-4 h-4 text-stone-500 shrink-0" />
                   <span className="truncate">{archivos.length > 0 ? `${archivos.length} archivo(s)` : 'Agregar fotos o videos'}</span>
                   <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
@@ -541,7 +549,7 @@ export default function Admin() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Buscar prenda o categoría..."
+                  placeholder="Buscar por código, prenda o categoría..."
                   value={busquedaAdmin}
                   onChange={(e) => setBusquedaAdmin(e.target.value)}
                   className="w-full min-w-0 pl-9 pr-4 py-2 text-sm bg-white border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
@@ -555,6 +563,7 @@ export default function Admin() {
                 <option value="destacados">Destacados primero (A–Z)</option>
                 <option value="az">Nombre (A–Z)</option>
                 <option value="za">Nombre (Z–A)</option>
+                <option value="codigo">Código (A–Z)</option>
                 <option value="recientes">Más recientes</option>
                 <option value="stock_asc">Menor stock primero</option>
                 <option value="precio_asc">Precio: menor a mayor</option>
@@ -574,6 +583,9 @@ export default function Admin() {
                       </div>
                       <div className="min-w-0 flex-1 text-left">
                         <p className="font-semibold text-sm truncate">{p.nombre}</p>
+                        {p.codigo && (
+                          <p className="text-[11px] text-stone-400 font-mono">Cód: {p.codigo}</p>
+                        )}
                         <p className="text-xs text-stone-500">Costo: C$ {p.costo_compra} · Venta: <b className="text-rose-600">C$ {p.precio_venta}</b> · Stock: {p.stock}</p>
                       </div>
                     </div>
@@ -699,7 +711,9 @@ export default function Admin() {
                   >
                     <option value="">Selecciona prenda...</option>
                     {productos.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nombre} (Stock: {p.stock})</option>
+                      <option key={p.id} value={p.id}>
+                        {p.codigo ? `[${p.codigo}] ` : ''}{p.nombre} (Stock: {p.stock})
+                      </option>
                     ))}
                   </select>
 
