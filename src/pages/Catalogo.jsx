@@ -43,15 +43,19 @@ export default function Catalogo() {
 
   async function cargarDatos() {
     setCargando(true);
-    const [{ data: cats }, { data: prods }] = await Promise.all([
+    const [{ data: cats }, { data: prods, error: errProds }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
       supabase
         .from('productos')
         .select('*, categorias(nombre), producto_media(*)')
         .eq('activo', true)
-        .order('creado_en', { ascending: false }),
+        .order('destacado', { ascending: false })
+        .order('nombre', { ascending: true }),
     ]);
 
+    if (errProds) {
+      alert('Error cargando productos: ' + errProds.message);
+    }
     if (cats) setCategorias(cats);
     if (prods) {
       const ordenados = prods.map((p) => ({
@@ -348,7 +352,9 @@ export default function Catalogo() {
 
                   <div className="p-3 text-left">
                     <p className="text-xs text-stone-400">{prod.categorias?.nombre || 'General'}</p>
-                    <h2 className="font-semibold text-sm line-clamp-2 leading-snug mt-0.5 min-h-[2.5rem]">{prod.nombre}</h2>
+                    <h2 className="font-semibold text-sm line-clamp-2 leading-snug mt-0.5 min-h-[2.5rem]">
+                      {prod.nombre}
+                    </h2>
                     <div className="flex items-center justify-between mt-2">
                       <span className="font-bold text-rose-600">
                         C$ {Number(prod.precio_venta).toFixed(0)}
