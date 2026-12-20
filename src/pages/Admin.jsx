@@ -49,6 +49,8 @@ export default function Admin() {
   const [ventaClienteId, setVentaClienteId] = useState('');
   const [ventaEstado, setVentaEstado] = useState('pagado');
   const [ventaNotas, setVentaNotas] = useState('');
+  const [descuentoTipo, setDescuentoTipo] = useState('monto'); // 'monto' | 'porcentaje'
+  const [descuentoValor, setDescuentoValor] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]);
   const [selProductoId, setSelProductoId] = useState('');
   const [selCantidad, setSelCantidad] = useState(1);
@@ -238,7 +240,7 @@ export default function Admin() {
     const prod = productos.find((p) => p.id === selProductoId);
     if (!prod) return;
     const cant = Math.max(1, Number(selCantidad) || 1);
-    const precio = Number(selPrecio) || Number(prod.precio_venta) || 0;
+    const precio = Number(prod.precio_venta) || 0;
 
     setItemsFactura((prev) => [
       ...prev,
@@ -260,7 +262,13 @@ export default function Admin() {
     setItemsFactura((prev) => prev.filter((i) => i.uid !== uid));
   }
 
-  const totalFacturaActual = itemsFactura.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0);
+  const subtotalFactura = itemsFactura.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0);
+  const valorDescNum = Math.max(0, Number(descuentoValor) || 0);
+  const descuentoAplicado =
+    descuentoTipo === 'porcentaje'
+      ? Math.min(subtotalFactura, subtotalFactura * (valorDescNum / 100))
+      : Math.min(subtotalFactura, valorDescNum);
+  const totalFacturaActual = Math.max(0, subtotalFactura - descuentoAplicado);
 
   async function guardarFactura(e) {
     e.preventDefault();
@@ -270,6 +278,8 @@ export default function Admin() {
       .from('facturas')
       .insert([{
         cliente_id: ventaClienteId || null,
+        subtotal: subtotalFactura,
+        descuento: descuentoAplicado,
         total: totalFacturaActual,
         estado: ventaEstado,
         notas: ventaNotas.trim() || null,
@@ -279,6 +289,9 @@ export default function Admin() {
 
     if (facErr || !fac) return;
 
+    // Prorratea el descuento entre las prendas para que la ganancia en Reportes sea exacta
+    const factor = subtotalFactura > 0 ? totalFacturaActual / subtotalFactura : 1;
+
     const filasVentas = itemsFactura.map((i) => ({
       factura_id: fac.id,
       cliente_id: ventaClienteId || null,
@@ -286,7 +299,7 @@ export default function Admin() {
       producto_nombre: i.producto_nombre,
       cantidad: i.cantidad,
       costo_unitario: i.costo_unitario,
-      precio_unitario: i.precio_unitario,
+      precio_unitario: Number((i.precio_unitario * factor).toFixed(2)),
       estado: ventaEstado,
     }));
 
@@ -306,6 +319,7 @@ export default function Admin() {
     setVentaClienteId('');
     setVentaEstado('pagado');
     setVentaNotas('');
+    setDescuentoValor('');
     await cargarTodo();
     setFacturaVista({ ...fac, ventas: vtsInsertadas || filasVentas });
   }
@@ -348,15 +362,15 @@ export default function Admin() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50">
+    <div className="min-h-screen bg-stone-50 overflow-x-hidden">
       <header className="bg-white border-b border-stone-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30 print:hidden">
-        <div className="flex items-center gap-3">
-          <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-lg hover:bg-stone-100">
+        <div className="flex items-center gap-3 min-w-0">
+          <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-lg hover:bg-stone-100 shrink-0">
             <Menu className="w-5 h-5" />
           </button>
-          <h1 className="font-bold text-lg">Lumé Boutique · Gestión</h1>
+          <h1 className="font-bold text-lg truncate">Lumé Boutique · Gestión</h1>
         </div>
-        <Link to="/" className="text-sm text-rose-600 font-medium hover:underline">Ver catálogo →</Link>
+        <Link to="/" className="text-sm text-rose-600 font-medium hover:underline shrink-0">Ver catálogo →</Link>
       </header>
 
       {/* Menú lateral */}
@@ -400,7 +414,7 @@ export default function Admin() {
         {/* ---- PRODUCTOS ---- */}
         {seccion === 'productos' && (
           <div className="space-y-6">
-            <form onSubmit={guardarProducto} className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4">
+            <form onSubmit={guardarProducto} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 overflow-hidden">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-lg flex items-center gap-2">
                   {editandoId ? <Pencil className="w-5 h-5 text-amber-600" /> : <Plus className="w-5 h-5 text-rose-600" />}
@@ -410,9 +424,9 @@ export default function Admin() {
                   <button type="button" onClick={limpiarFormProducto} className="text-xs text-stone-500 underline">Cancelar edición</button>
                 )}
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" required />
-                <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="px-3 py-2 border rounded-lg text-sm bg-white">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
                   <option value="">Sin categoría</option>
                   {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                 </select>
@@ -428,20 +442,20 @@ export default function Admin() {
                       setPrecioVenta(sug ? String(sug) : '');
                     }
                   }}
-                  className="px-3 py-2 border rounded-lg text-sm"
+                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
                   required
                 />
-                <div className="flex items-center gap-2">
-                  <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm" required />
-                  <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                  <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
                     Sug: <b>C$ {precioSugerido}</b>
                   </button>
                 </div>
-                <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
-                <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
-                <label className="flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
-                  <Upload className="w-4 h-4 text-stone-500" />
+                <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <label className="w-full min-w-0 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
+                  <Upload className="w-4 h-4 text-stone-500 shrink-0" />
                   <span className="truncate">{archivos.length > 0 ? `${archivos.length} archivo(s)` : 'Agregar fotos o videos'}</span>
                   <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
                 </label>
@@ -456,8 +470,8 @@ export default function Admin() {
                   ))}
                 </div>
               )}
-              <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full px-3 py-2 border rounded-lg text-sm" />
-              <button disabled={guardando} className="px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+              <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+              <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
                 {guardando ? 'Guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
               </button>
             </form>
@@ -490,8 +504,8 @@ export default function Admin() {
           <div className="bg-white p-5 rounded-2xl border border-stone-200 max-w-md space-y-4">
             <h2 className="font-bold text-lg">Categorías</h2>
             <form onSubmit={crearCategoria} className="flex gap-2">
-              <input type="text" placeholder="Ej. Vestidos, Blusas..." value={nuevaCat} onChange={(e) => setNuevaCat(e.target.value)} className="flex-1 px-3 py-2 border rounded-lg text-sm" />
-              <button className="px-4 py-2 bg-stone-900 text-white rounded-lg text-sm">Agregar</button>
+              <input type="text" placeholder="Ej. Vestidos, Blusas..." value={nuevaCat} onChange={(e) => setNuevaCat(e.target.value)} className="flex-1 min-w-0 px-3 py-2 border rounded-lg text-sm" />
+              <button className="px-4 py-2 bg-stone-900 text-white rounded-lg text-sm shrink-0">Agregar</button>
             </form>
             <div className="divide-y">
               {categorias.map((c) => (
@@ -507,15 +521,15 @@ export default function Admin() {
         {/* ---- CLIENTES ---- */}
         {seccion === 'clientes' && (
           <div className="space-y-6">
-            <form onSubmit={guardarCliente} className="bg-white p-5 rounded-2xl border border-stone-200 space-y-3">
+            <form onSubmit={guardarCliente} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 space-y-3 overflow-hidden">
               <h2 className="font-bold text-lg">Nuevo cliente</h2>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <input type="text" placeholder="Nombre completo" value={cliNombre} onChange={(e) => setCliNombre(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" required />
-                <input type="text" placeholder="Teléfono / WhatsApp" value={cliTelefono} onChange={(e) => setCliTelefono(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Dirección (opcional)" value={cliDireccion} onChange={(e) => setCliDireccion(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Notas (opcional)" value={cliNotas} onChange={(e) => setCliNotas(e.target.value)} className="px-3 py-2 border rounded-lg text-sm" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" placeholder="Nombre completo" value={cliNombre} onChange={(e) => setCliNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                <input type="text" placeholder="Teléfono / WhatsApp" value={cliTelefono} onChange={(e) => setCliTelefono(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <input type="text" placeholder="Dirección (opcional)" value={cliDireccion} onChange={(e) => setCliDireccion(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <input type="text" placeholder="Notas (opcional)" value={cliNotas} onChange={(e) => setCliNotas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
               </div>
-              <button className="px-5 py-2 bg-stone-900 text-white rounded-lg text-sm font-medium">Guardar cliente</button>
+              <button className="w-full sm:w-auto px-5 py-2 bg-stone-900 text-white rounded-lg text-sm font-medium">Guardar cliente</button>
             </form>
             <div className="bg-white rounded-2xl border border-stone-200 divide-y">
               {clientes.length === 0 ? (
@@ -523,11 +537,11 @@ export default function Admin() {
               ) : (
                 clientes.map((c) => (
                   <div key={c.id} className="p-3 flex items-center justify-between text-sm">
-                    <div>
-                      <p className="font-semibold">{c.nombre}</p>
-                      <p className="text-xs text-stone-500">{c.telefono || 'Sin teléfono'} {c.direccion ? `· ${c.direccion}` : ''}</p>
+                    <div className="min-w-0">
+                      <p className="font-semibold truncate">{c.nombre}</p>
+                      <p className="text-xs text-stone-500 truncate">{c.telefono || 'Sin teléfono'} {c.direccion ? `· ${c.direccion}` : ''}</p>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       {c.telefono && (
                         <a href={`https://wa.me/${c.telefono.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg"><MessageCircle className="w-4 h-4" /></a>
                       )}
@@ -543,47 +557,77 @@ export default function Admin() {
         {/* ---- VENTAS / FACTURACIÓN MULTI-PRENDA ---- */}
         {seccion === 'ventas' && (
           <div className="space-y-6">
-            <form onSubmit={guardarFactura} className="bg-white p-5 rounded-2xl border border-stone-200 space-y-4">
+            <form onSubmit={guardarFactura} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 space-y-4 overflow-hidden">
               <h2 className="font-bold text-lg flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-600" /> Nueva factura / venta
+                <FileText className="w-5 h-5 text-emerald-600 shrink-0" /> Nueva factura / venta
               </h2>
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                <select value={ventaClienteId} onChange={(e) => setVentaClienteId(e.target.value)} className="px-3 py-2 border rounded-lg text-sm bg-white">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <select
+                  value={ventaClienteId}
+                  onChange={(e) => setVentaClienteId(e.target.value)}
+                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white"
+                >
                   <option value="">Cliente contado</option>
                   {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                 </select>
-                <select value={ventaEstado} onChange={(e) => setVentaEstado(e.target.value)} className="px-3 py-2 border rounded-lg text-sm bg-white">
+                <select
+                  value={ventaEstado}
+                  onChange={(e) => setVentaEstado(e.target.value)}
+                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white"
+                >
                   <option value="pagado">Pagado</option>
                   <option value="pendiente">Pendiente (Crédito)</option>
                 </select>
               </div>
 
               {/* Agregar prendas a la factura */}
-              <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-3">
+              <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-3 overflow-hidden">
                 <p className="text-xs font-semibold text-stone-500">Agregar prendas a la factura:</p>
-                <div className="grid sm:grid-cols-4 gap-2">
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <select
                     value={selProductoId}
                     onChange={(e) => {
                       setSelProductoId(e.target.value);
                       const p = productos.find((item) => item.id === e.target.value);
-                      if (p) setSelPrecio(String(p.precio_venta));
+                      setSelPrecio(p ? String(p.precio_venta) : '');
                     }}
-                    className="sm:col-span-2 px-3 py-2 border rounded-lg text-sm bg-white"
+                    className="w-full min-w-0 sm:col-span-6 px-3 py-2 border rounded-lg text-sm bg-white truncate"
                   >
                     <option value="">Selecciona prenda...</option>
                     {productos.map((p) => (
                       <option key={p.id} value={p.id}>{p.nombre} (Stock: {p.stock})</option>
                     ))}
                   </select>
-                  <input type="number" min="1" placeholder="Cant." value={selCantidad} onChange={(e) => setSelCantidad(e.target.value)} className="px-3 py-2 border rounded-lg text-sm bg-white" />
-                  <input type="number" step="0.01" placeholder="Precio (C$)" value={selPrecio} onChange={(e) => setSelPrecio(e.target.value)} className="px-3 py-2 border rounded-lg text-sm bg-white" />
+
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Cant."
+                    value={selCantidad}
+                    onChange={(e) => setSelCantidad(e.target.value)}
+                    className="w-full min-w-0 sm:col-span-2 px-3 py-2 border rounded-lg text-sm bg-white"
+                  />
+
+                  <div className="relative w-full min-w-0 sm:col-span-4">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-stone-500">
+                      C$
+                    </span>
+                    <input
+                      type="text"
+                      readOnly
+                      value={selPrecio ? Number(selPrecio).toFixed(2) : '0.00'}
+                      className="w-full min-w-0 pl-9 pr-3 py-2 border rounded-lg text-sm bg-stone-100 text-stone-700 font-medium cursor-not-allowed"
+                      title="Precio fijo del catálogo"
+                    />
+                  </div>
                 </div>
+
                 <button
                   type="button"
                   onClick={agregarItemFactura}
-                  className="px-4 py-1.5 bg-stone-900 text-white rounded-lg text-xs font-medium flex items-center gap-1"
+                  className="px-4 py-2 bg-stone-900 text-white rounded-lg text-xs font-medium flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" /> Agregar prenda
                 </button>
@@ -591,30 +635,77 @@ export default function Admin() {
                 {itemsFactura.length > 0 && (
                   <div className="divide-y bg-white rounded-lg border mt-2">
                     {itemsFactura.map((i) => (
-                      <div key={i.uid} className="p-2.5 flex items-center justify-between text-sm">
-                        <div>
-                          <p className="font-medium">{i.producto_nombre}</p>
-                          <p className="text-xs text-stone-500">{i.cantidad} × C$ {i.precio_unitario.toFixed(2)} = <b>C$ {(i.cantidad * i.precio_unitario).toFixed(2)}</b></p>
+                      <div key={i.uid} className="p-2.5 flex items-center justify-between gap-2 text-sm">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{i.producto_nombre}</p>
+                          <p className="text-xs text-stone-500">
+                            {i.cantidad} × C$ {i.precio_unitario.toFixed(2)} = <b>C$ {(i.cantidad * i.precio_unitario).toFixed(2)}</b>
+                          </p>
                         </div>
-                        <button type="button" onClick={() => quitarItemFactura(i.uid)} className="text-red-500 p-1">
+                        <button type="button" onClick={() => quitarItemFactura(i.uid)} className="text-red-500 p-1 shrink-0">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     ))}
-                    <div className="p-2.5 flex justify-between font-bold text-sm">
-                      <span>Total de la factura:</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Descuento (Monto o Porcentaje) */}
+              <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-2">
+                <p className="text-xs font-semibold text-stone-500">Descuento (opcional):</p>
+                <div className="flex gap-2">
+                  <select
+                    value={descuentoTipo}
+                    onChange={(e) => setDescuentoTipo(e.target.value)}
+                    className="px-3 py-2 border rounded-lg text-sm bg-white shrink-0"
+                  >
+                    <option value="monto">Monto (C$)</option>
+                    <option value="porcentaje">Porcentaje (%)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder={descuentoTipo === 'porcentaje' ? 'Ej. 10' : 'Ej. 50'}
+                    value={descuentoValor}
+                    onChange={(e) => setDescuentoValor(e.target.value)}
+                    className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white"
+                  />
+                </div>
+
+                {itemsFactura.length > 0 && (
+                  <div className="pt-2 border-t text-sm space-y-1">
+                    <div className="flex justify-between text-stone-600">
+                      <span>Subtotal:</span>
+                      <span>C$ {subtotalFactura.toFixed(2)}</span>
+                    </div>
+                    {descuentoAplicado > 0 && (
+                      <div className="flex justify-between text-rose-600">
+                        <span>Descuento:</span>
+                        <span>- C$ {descuentoAplicado.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-bold text-base">
+                      <span>Total:</span>
                       <span className="text-emerald-600">C$ {totalFacturaActual.toFixed(2)}</span>
                     </div>
                   </div>
                 )}
               </div>
 
-              <input type="text" placeholder="Notas o forma de pago (ej. Transferencia, Efectivo)" value={ventaNotas} onChange={(e) => setVentaNotas(e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm" />
+              <input
+                type="text"
+                placeholder="Notas o forma de pago (ej. Transferencia, Efectivo)"
+                value={ventaNotas}
+                onChange={(e) => setVentaNotas(e.target.value)}
+                className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
+              />
 
               <button
                 type="submit"
                 disabled={itemsFactura.length === 0}
-                className="px-5 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+                className="w-full sm:w-auto px-5 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
               >
                 Generar factura y descontar stock
               </button>
@@ -627,15 +718,15 @@ export default function Admin() {
               ) : (
                 facturas.map((f) => (
                   <div key={f.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div>
-                      <p className="font-semibold">
+                    <div className="min-w-0">
+                      <p className="font-semibold truncate">
                         Factura #{String(f.numero).padStart(4, '0')} · {f.clientes?.nombre || 'Contado'}
                       </p>
                       <p className="text-xs text-stone-500">
                         {new Date(f.creado_en).toLocaleDateString()} · {f.ventas?.length || 0} prenda(s) · Total: <b>C$ {Number(f.total).toFixed(2)}</b>
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         onClick={() => setFacturaVista(f)}
                         className="px-2.5 py-1 text-xs border rounded-lg flex items-center gap-1 hover:bg-stone-50"
@@ -661,7 +752,7 @@ export default function Admin() {
 
         {/* ---- REPORTES ---- */}
         {seccion === 'reportes' && (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-stone-200">
               <p className="text-xs text-stone-500">Vendido este mes</p>
               <p className="text-2xl font-bold mt-1">C$ {totalVendidoMes.toFixed(2)}</p>
@@ -730,6 +821,19 @@ export default function Admin() {
                 ))}
               </tbody>
             </table>
+
+            {Number(facturaVista.descuento) > 0 && (
+              <div className="text-xs space-y-1 border-b pb-2">
+                <div className="flex justify-between text-stone-500">
+                  <span>Subtotal:</span>
+                  <span>C$ {Number(facturaVista.subtotal || (Number(facturaVista.total) + Number(facturaVista.descuento))).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-rose-600">
+                  <span>Descuento:</span>
+                  <span>- C$ {Number(facturaVista.descuento).toFixed(2)}</span>
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-between font-bold text-base">
               <span>TOTAL:</span>
