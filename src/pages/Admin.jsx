@@ -206,15 +206,18 @@ export default function Admin() {
   }
 
   async function toggleDestacado(prod) {
+    const nuevoEstado = !prod.destacado;
     const { error } = await supabase
       .from('productos')
-      .update({ destacado: !prod.destacado })
+      .update({ destacado: nuevoEstado })
       .eq('id', prod.id);
     if (error) {
       alert('No se pudo destacar: ' + error.message);
       return;
     }
-    cargarTodo();
+    setProductos((prev) =>
+      prev.map((item) => (item.id === prod.id ? { ...item, destacado: nuevoEstado } : item))
+    );
   }
 
   async function eliminarProducto(id) {
@@ -502,14 +505,15 @@ export default function Admin() {
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
+                      type="button"
                       onClick={() => toggleDestacado(p)}
-                      className="p-2 rounded-lg hover:bg-amber-50"
+                      className="p-2 rounded-lg hover:bg-amber-50 transition"
                       title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
                     >
                       <Star
-                        className={`w-4 h-4 ${
-                          p.destacado ? 'fill-amber-400 text-amber-500' : 'text-stone-300'
-                        }`}
+                        className="w-4 h-4"
+                        fill={p.destacado ? '#f59e0b' : 'none'}
+                        stroke={p.destacado ? '#f59e0b' : '#a8a29e'}
                       />
                     </button>
                     <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
