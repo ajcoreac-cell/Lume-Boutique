@@ -282,10 +282,15 @@ export default function Admin() {
     return (
       <div className="min-h-screen bg-stone-100 flex items-center justify-center p-4">
         <form onSubmit={login} className="bg-white p-6 rounded-2xl shadow-sm border border-stone-200 w-full max-w-sm">
-          <div className="flex items-center gap-2 mb-5">
-            <ShoppingBag className="w-6 h-6 text-rose-600" />
-            <h1 className="text-xl font-bold">Lumé Boutique · Admin</h1>
-          </div>
+          <div className="flex items-center gap-2.5 mb-5">
+            <img
+              src="/logo.png"
+              alt="Lumé Boutique"
+              className="h-9 w-auto object-contain rounded-lg"
+            />
+          <h1 className="text-xl font-bold">Lumé Boutique · Admin</h1>
+        </div>
+
           {authError && <p className="text-sm text-red-600 mb-3">{authError}</p>}
           <input
             type="email"
