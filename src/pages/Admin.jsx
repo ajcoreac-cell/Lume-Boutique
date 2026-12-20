@@ -205,8 +205,15 @@ export default function Admin() {
     cargarTodo();
   }
 
-  async function toggleDestacado(prod) {
-    await supabase.from('productos').update({ destacado: !prod.destacado }).eq('id', prod.id);
+   async function toggleDestacado(prod) {
+    const { error } = await supabase
+      .from('productos')
+      .update({ destacado: !prod.destacado })
+      .eq('id', prod.id);
+    if (error) {
+      alert('No se pudo destacar: ' + error.message);
+      return;
+    }
     cargarTodo();
   }
 
