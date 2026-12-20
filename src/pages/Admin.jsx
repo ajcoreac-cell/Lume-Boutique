@@ -3,7 +3,7 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText, Star
+  Printer, FileText, Star, Search
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -38,6 +38,10 @@ export default function Admin() {
   const [stock, setStock] = useState(1);
   const [archivos, setArchivos] = useState([]);
   const [guardando, setGuardando] = useState(false);
+
+  // Búsqueda y orden en Admin
+  const [busquedaAdmin, setBusquedaAdmin] = useState('');
+  const [ordenAdmin, setOrdenAdmin] = useState('destacados');
 
   // Cliente
   const [cliNombre, setCliNombre] = useState('');
@@ -74,7 +78,12 @@ export default function Admin() {
   async function cargarTodo() {
     const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
-supabase.from('productos').select('*, categorias(nombre), producto_media(*)').order('nombre', { ascending: true }),      supabase.from('clientes').select('*').order('nombre', { ascending: true }),
+      supabase
+        .from('productos')
+        .select('*, categorias(nombre), producto_media(*)')
+        .order('destacado', { ascending: false })
+        .order('nombre', { ascending: true }),
+      supabase.from('clientes').select('*').order('nombre', { ascending: true }),
       supabase.from('ventas').select('*, clientes(nombre)').order('creado_en', { ascending: false }),
       supabase.from('facturas').select('*, clientes(nombre, telefono, direccion), ventas(*)').order('creado_en', { ascending: false }),
     ]);
@@ -200,8 +209,11 @@ supabase.from('productos').select('*, categorias(nombre), producto_media(*)').or
   }
 
   async function toggleActivo(prod) {
-    await supabase.from('productos').update({ activo: !prod.activo }).eq('id', prod.id);
-    cargarTodo();
+    const nuevoEstado = !prod.activo;
+    await supabase.from('productos').update({ activo: nuevoEstado }).eq('id', prod.id);
+    setProductos((prev) =>
+      prev.map((item) => (item.id === prod.id ? { ...item, activo: nuevoEstado } : item))
+    );
   }
 
   async function toggleDestacado(prod) {
@@ -358,6 +370,39 @@ supabase.from('productos').select('*, categorias(nombre), producto_media(*)').or
     .filter((v) => v.estado === 'pendiente')
     .reduce((s, v) => s + Number(v.total || 0), 0);
 
+  // ---- FILTRO Y ORDEN EN ADMIN ----
+  const productosFiltrados = [...productos]
+    .filter((p) => {
+      const q = busquedaAdmin.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.categorias?.nombre || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      switch (ordenAdmin) {
+        case 'az':
+          return (a.nombre || '').localeCompare(b.nombre || '');
+        case 'za':
+          return (b.nombre || '').localeCompare(a.nombre || '');
+        case 'recientes':
+          return new Date(b.creado_en) - new Date(a.creado_en);
+        case 'stock_asc':
+          return (Number(a.stock) || 0) - (Number(b.stock) || 0);
+        case 'precio_asc':
+          return (Number(a.precio_venta) || 0) - (Number(b.precio_venta) || 0);
+        case 'precio_desc':
+          return (Number(b.precio_venta) || 0) - (Number(a.precio_venta) || 0);
+        case 'destacados':
+        default:
+          if (Boolean(b.destacado) !== Boolean(a.destacado)) {
+            return b.destacado ? 1 : -1;
+          }
+          return (a.nombre || '').localeCompare(b.nombre || '');
+      }
+    });
+
   if (!session) {
     return (
       <div className="min-h-screen bg-stone-100 flex items-center justify-center p-4">
@@ -490,37 +535,68 @@ supabase.from('productos').select('*, categorias(nombre), producto_media(*)').or
               </button>
             </form>
 
+            {/* Barra de búsqueda y selector de orden */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Buscar prenda o categoría..."
+                  value={busquedaAdmin}
+                  onChange={(e) => setBusquedaAdmin(e.target.value)}
+                  className="w-full min-w-0 pl-9 pr-4 py-2 text-sm bg-white border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+              <select
+                value={ordenAdmin}
+                onChange={(e) => setOrdenAdmin(e.target.value)}
+                className="w-full sm:w-auto px-3 py-2 text-sm bg-white border border-stone-200 rounded-xl shrink-0"
+              >
+                <option value="destacados">Destacados primero (A–Z)</option>
+                <option value="az">Nombre (A–Z)</option>
+                <option value="za">Nombre (Z–A)</option>
+                <option value="recientes">Más recientes</option>
+                <option value="stock_asc">Menor stock primero</option>
+                <option value="precio_asc">Precio: menor a mayor</option>
+                <option value="precio_desc">Precio: mayor a menor</option>
+              </select>
+            </div>
+
             <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden divide-y divide-stone-100">
-              {productos.map((p) => (
-                <div key={p.id} className="p-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
-                      {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" className="w-full h-full object-cover" />)}
+              {productosFiltrados.length === 0 ? (
+                <p className="p-4 text-sm text-stone-500 text-center">No se encontraron prendas con esa búsqueda.</p>
+              ) : (
+                productosFiltrados.map((p) => (
+                  <div key={p.id} className="p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
+                        {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" className="w-full h-full object-cover" />)}
+                      </div>
+                      <div className="min-w-0 flex-1 text-left">
+                        <p className="font-semibold text-sm truncate">{p.nombre}</p>
+                        <p className="text-xs text-stone-500">Costo: C$ {p.costo_compra} · Venta: <b className="text-rose-600">C$ {p.precio_venta}</b> · Stock: {p.stock}</p>
+                      </div>
                     </div>
-                    <div className="min-w-0 flex-1 text-left">
-                      <p className="font-semibold text-sm truncate">{p.nombre}</p>
-                      <p className="text-xs text-stone-500">Costo: C$ {p.costo_compra} · Venta: <b className="text-rose-600">C$ {p.precio_venta}</b> · Stock: {p.stock}</p>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleDestacado(p)}
+                        className="p-2 rounded-lg hover:bg-amber-50 transition"
+                        title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
+                      >
+                        <Star
+                          className="w-4 h-4"
+                          fill={p.destacado ? '#f59e0b' : 'none'}
+                          stroke={p.destacado ? '#f59e0b' : '#a8a29e'}
+                        />
+                      </button>
+                      <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
+                      <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
+                      <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleDestacado(p)}
-                      className="p-2 rounded-lg hover:bg-amber-50 transition"
-                      title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
-                    >
-                      <Star
-                        className="w-4 h-4"
-                        fill={p.destacado ? '#f59e0b' : 'none'}
-                        stroke={p.destacado ? '#f59e0b' : '#a8a29e'}
-                      />
-                    </button>
-                    <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
-                    <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
-                    <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         )}
