@@ -235,19 +235,19 @@ export default function Catalogo() {
                   />
                 )
               )}
-              <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/40 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-transparent" />
 
-              <div className="relative z-10 p-5 sm:p-8 max-w-md space-y-1.5">
-                <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-600 text-white">
+              <div className="relative z-10 p-5 sm:p-8 max-w-md space-y-1.5 text-left">
+                <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-600 text-white shadow">
                   ★ Destacado
                 </span>
-                <h2 className="text-xl sm:text-3xl font-bold leading-tight line-clamp-2">
+                <h2 className="text-xl sm:text-3xl font-bold leading-tight line-clamp-2 text-white drop-shadow-md">
                   {item.nombre}
                 </h2>
-                <p className="text-lg sm:text-xl font-bold text-rose-300">
+                <p className="text-lg sm:text-xl font-bold text-amber-300 drop-shadow-md">
                   C$ {Number(item.precio_venta).toFixed(2)}
                 </p>
-                <span className="inline-block mt-1 text-xs font-medium underline text-white/90">
+                <span className="inline-block mt-1 text-xs font-semibold underline text-white drop-shadow">
                   Ver prenda →
                 </span>
               </div>
@@ -346,7 +346,7 @@ export default function Catalogo() {
                     )}
                   </div>
 
-                  <div className="p-3">
+                  <div className="p-3 text-left">
                     <p className="text-xs text-stone-400">{prod.categorias?.nombre || 'General'}</p>
                     <h2 className="font-semibold text-sm truncate mt-0.5">{prod.nombre}</h2>
                     <div className="flex items-center justify-between mt-2">
@@ -440,7 +440,7 @@ export default function Catalogo() {
               )}
             </div>
 
-            <div className="p-5 flex flex-col justify-between overflow-y-auto">
+            <div className="p-5 flex flex-col justify-between overflow-y-auto text-left">
               <div>
                 <div className="flex justify-between items-start">
                   <div>
@@ -543,7 +543,7 @@ export default function Catalogo() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-left">
               {carrito.length === 0 ? (
                 <p className="text-center text-sm text-stone-400 mt-10">Tu carrito está vacío.</p>
               ) : (
