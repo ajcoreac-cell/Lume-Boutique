@@ -3,7 +3,7 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText
+  Printer, FileText, Star
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -202,6 +202,11 @@ export default function Admin() {
 
   async function toggleActivo(prod) {
     await supabase.from('productos').update({ activo: !prod.activo }).eq('id', prod.id);
+    cargarTodo();
+  }
+
+  async function toggleDestacado(prod) {
+    await supabase.from('productos').update({ destacado: !prod.destacado }).eq('id', prod.id);
     cargarTodo();
   }
 
@@ -489,9 +494,20 @@ export default function Admin() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600"><Pencil className="w-4 h-4" /></button>
-                    <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
-                    <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600"><Trash2 className="w-4 h-4" /></button>
+                    <button
+                      onClick={() => toggleDestacado(p)}
+                      className="p-2 rounded-lg hover:bg-amber-50"
+                      title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
+                    >
+                      <Star
+                        className={`w-4 h-4 ${
+                          p.destacado ? 'fill-amber-400 text-amber-500' : 'text-stone-300'
+                        }`}
+                      />
+                    </button>
+                    <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
+                    <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
+                    <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
                   </div>
                 </div>
               ))}
