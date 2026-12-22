@@ -84,16 +84,21 @@ export default function Admin() {
   const [precioEncomienda, setPrecioEncomienda] = useState(0);
 
   // Modales de flujo de Órdenes
-  const [ordenEditando, setOrdenEditando] = useState(null); // editar items en Contactado
-  const [ordenFacturar, setOrdenFacturar] = useState(null); // modal de pago al Facturar
+  const [ordenEditando, setOrdenEditando] = useState(null);
+  const [editOrdProdId, setEditOrdProdId] = useState('');
+  const [editOrdCant, setEditOrdCant] = useState(1);
+
+  const [ordenFacturar, setOrdenFacturar] = useState(null);
   const [ordFormaPago, setOrdFormaPago] = useState('efectivo');
   const [ordBanco, setOrdBanco] = useState('');
   const [ordNumAprobacion, setOrdNumAprobacion] = useState('');
+  const [ordDescTipo, setOrdDescTipo] = useState('monto');
+  const [ordDescValor, setOrdDescValor] = useState('');
   const [facturandoOrden, setFacturandoOrden] = useState(false);
 
-  const [ordenGuiaModal, setOrdenGuiaModal] = useState(null); // modal guía CargoTrans
+  const [ordenGuiaModal, setOrdenGuiaModal] = useState(null);
   const [ordNumeroGuia, setOrdNumeroGuia] = useState('');
-  const [ticketEnvioVista, setTicketEnvioVista] = useState(null); // modal imprimible ticket envío
+  const [ticketEnvioVista, setTicketEnvioVista] = useState(null);
 
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
@@ -286,6 +291,8 @@ export default function Admin() {
     setOrdFormaPago(orden.forma_pago || 'efectivo');
     setOrdBanco(orden.banco || '');
     setOrdNumAprobacion(orden.num_aprobacion || '');
+    setOrdDescTipo('monto');
+    setOrdDescValor('');
   }
 
   async function confirmarFacturacionOrden(e) {
@@ -299,19 +306,35 @@ export default function Admin() {
 
     setFacturandoOrden(true);
     const items = ordenFacturar.items || [];
-    const totalOrden = Number(ordenFacturar.total) || 0;
+    const subtotalItems = items.reduce(
+      (s, i) => s + (Number(i.cantidad) || 1) * (Number(i.precio) || 0),
+      0
+    );
+    const costoEnvioOrden =
+      ordenFacturar.tipo_entrega === 'envio_local' ? Number(precioEnvioLocal) || 0 :
+      ordenFacturar.tipo_entrega === 'encomienda' ? Number(precioEncomienda) || 0 : 0;
+
+    const valDesc = Math.max(0, Number(ordDescValor) || 0);
+    const descuentoAplicado =
+      ordDescTipo === 'porcentaje'
+        ? Math.min(subtotalItems, subtotalItems * (valDesc / 100))
+        : Math.min(subtotalItems, valDesc);
+
+    const totalOrden = Math.max(0, subtotalItems - descuentoAplicado) + costoEnvioOrden;
+
     const notaPago =
       ordFormaPago === 'transferencia'
         ? `Orden #${String(ordenFacturar.numero).padStart(4, '0')} · Transferencia (${ordBanco.trim()} - Ref: ${ordNumAprobacion.trim()})`
         : `Orden #${String(ordenFacturar.numero).padStart(4, '0')} · ${ordFormaPago === 'tarjeta' ? 'Tarjeta' : 'Efectivo'}`;
 
-    // 1. Crear factura en public.facturas (para que aparezca en el módulo Ventas / Facturas)
+    // 1. Crear factura en public.facturas
     const { data: fac, error: facErr } = await supabase
       .from('facturas')
       .insert([{
         cliente_id: null,
-        subtotal: totalOrden,
-        descuento: 0,
+        subtotal: subtotalItems,
+        costo_envio: costoEnvioOrden,
+        descuento: descuentoAplicado,
         total: totalOrden,
         estado: 'pagado',
         forma_pago: ordFormaPago,
@@ -387,6 +410,7 @@ export default function Admin() {
         banco: ordFormaPago === 'transferencia' ? ordBanco.trim() : null,
         num_aprobacion: ordFormaPago === 'transferencia' ? ordNumAprobacion.trim() : null,
         factura_id: fac.id,
+        total: totalOrden,
       })
       .eq('id', ordenFacturar.id);
 
@@ -719,6 +743,7 @@ export default function Admin() {
       .insert([{
         cliente_id: ventaClienteId || null,
         subtotal: subtotalFactura,
+        costo_envio: 0,
         descuento: descuentoAplicado,
         total: totalFacturaActual,
         estado: ventaEstado,
@@ -776,6 +801,42 @@ export default function Admin() {
       supabase.from('ventas').update({ estado }).eq('factura_id', facId),
     ]);
     cargarTodo();
+  }
+
+  async function eliminarFactura(fac) {
+    if (!confirm(`¿Eliminar la Factura #${String(fac.numero).padStart(4, '0')} y restaurar sus artículos al inventario?`)) {
+      return;
+    }
+
+    // 1. Restaurar el stock de cada producto (solo si la factura no estaba cancelada)
+    if (fac.estado !== 'cancelado') {
+      const detalles = fac.ventas || [];
+      for (const v of detalles) {
+        if (!v.producto_id) continue;
+        const prod = productos.find((p) => p.id === v.producto_id);
+        if (!prod) continue;
+        const nuevoStock = (Number(prod.stock) || 0) + (Number(v.cantidad) || 0);
+        await supabase.from('productos').update({ stock: nuevoStock }).eq('id', prod.id);
+      }
+    }
+
+    // 2. Desvincular si venía de una orden web y regresarla a 'contactado'
+    await supabase
+      .from('ordenes')
+      .update({ estado: 'contactado', factura_id: null })
+      .eq('factura_id', fac.id);
+
+    // 3. Eliminar sus filas en ventas y luego la factura
+    await supabase.from('ventas').delete().eq('factura_id', fac.id);
+    const { error } = await supabase.from('facturas').delete().eq('id', fac.id);
+
+    if (error) {
+      alert('No se pudo eliminar la factura: ' + error.message);
+      return;
+    }
+
+    if (facturaVista?.id === fac.id) setFacturaVista(null);
+    await cargarTodo();
   }
 
   // ---- REPORTES ----
@@ -1707,6 +1768,14 @@ export default function Admin() {
                         <option value="pendiente">Pendiente</option>
                         <option value="cancelado">Cancelado</option>
                       </select>
+                      <button
+                        type="button"
+                        onClick={() => eliminarFactura(f)}
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                        title="Eliminar factura y restaurar stock"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 ))
@@ -1750,7 +1819,7 @@ export default function Admin() {
             </div>
 
             <p className="text-xs text-stone-500">
-              Ajusta las cantidades o elimina prendas si el cliente retiró algo o no está disponible.
+              Ajusta las cantidades, elimina prendas o añade más artículos a la orden.
             </p>
 
             <div className="space-y-2">
@@ -1795,6 +1864,60 @@ export default function Admin() {
               ))}
             </div>
 
+            {/* Añadir nuevo artículo a la orden */}
+            <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-2">
+              <p className="text-xs font-semibold text-stone-600">Añadir otro artículo:</p>
+              <div className="flex gap-2">
+                <select
+                  value={editOrdProdId}
+                  onChange={(e) => setEditOrdProdId(e.target.value)}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 border rounded-lg text-xs bg-white truncate"
+                >
+                  <option value="">Selecciona prenda...</option>
+                  {productos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.codigo ? `[${p.codigo}] ` : ''}{p.nombre} (C$ {Number(p.precio_venta).toFixed(2)})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  value={editOrdCant}
+                  onChange={(e) => setEditOrdCant(e.target.value)}
+                  className="w-14 px-2 py-1.5 border rounded-lg text-xs bg-white text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prod = productos.find((p) => p.id === editOrdProdId);
+                    if (!prod) return;
+                    const cant = Math.max(1, Number(editOrdCant) || 1);
+                    setOrdenEditando((prev) => ({
+                      ...prev,
+                      items: [
+                        ...(prev.items || []),
+                        {
+                          id: prod.id,
+                          codigo: prod.codigo || '',
+                          nombre: prod.nombre,
+                          talla: prod.tallas?.length === 1 ? prod.tallas[0] : '',
+                          color: prod.colores?.length === 1 ? prod.colores[0] : '',
+                          cantidad: cant,
+                          precio: Number(prod.precio_venta) || 0,
+                        },
+                      ],
+                    }));
+                    setEditOrdProdId('');
+                    setEditOrdCant(1);
+                  }}
+                  className="px-3 py-1.5 bg-stone-900 text-white rounded-lg text-xs font-semibold shrink-0"
+                >
+                  + Añadir
+                </button>
+              </div>
+            </div>
+
             <textarea
               rows="2"
               placeholder="Observaciones..."
@@ -1815,7 +1938,7 @@ export default function Admin() {
         </div>
       )}
 
-      {/* Modal 2: Facturar Orden (Forma de pago + Transferencia) */}
+      {/* Modal 2: Facturar Orden (Forma de pago + Transferencia + Descuento) */}
       {ordenFacturar && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:hidden">
           <form onSubmit={confirmarFacturacionOrden} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
@@ -1871,6 +1994,29 @@ export default function Admin() {
               </div>
             )}
 
+            <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-2">
+              <p className="text-xs font-semibold text-stone-600">Descuento / oferta (opcional):</p>
+              <div className="flex gap-2">
+                <select
+                  value={ordDescTipo}
+                  onChange={(e) => setOrdDescTipo(e.target.value)}
+                  className="px-3 py-2 border rounded-lg text-sm bg-white shrink-0"
+                >
+                  <option value="monto">Monto (C$)</option>
+                  <option value="porcentaje">Porcentaje (%)</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder={ordDescTipo === 'porcentaje' ? 'Ej. 10' : 'Ej. 50'}
+                  value={ordDescValor}
+                  onChange={(e) => setOrdDescValor(e.target.value)}
+                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white"
+                />
+              </div>
+            </div>
+
             <p className="text-[11px] text-stone-500">
               Al confirmar, se creará la factura automáticamente en <b>Ventas / Facturas</b> y se descontará el stock.
             </p>
@@ -1924,7 +2070,7 @@ export default function Admin() {
         </div>
       )}
 
-      {/* Modal 4: Ticket de Envío Imprimible / PDF */}
+      {/* Modal 4: Ticket de Envío Imprimible / PDF (sin lista de artículos) */}
       {ticketEnvioVista && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:static print:bg-white print:p-0">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl space-y-3 print:shadow-none print:rounded-none print:max-w-full border-2 border-dashed border-stone-300">
@@ -1954,13 +2100,6 @@ export default function Admin() {
               {ticketEnvioVista.observaciones && (
                 <p className="text-xs text-stone-600"><b>OBS:</b> {ticketEnvioVista.observaciones}</p>
               )}
-            </div>
-
-            <div className="text-xs space-y-1 border-b pb-2">
-              <p className="font-semibold text-stone-500">CONTENIDO ({(ticketEnvioVista.items || []).reduce((s, i) => s + Number(i.cantidad || 1), 0)} pzs):</p>
-              {(ticketEnvioVista.items || []).map((i, idx) => (
-                <p key={idx}>• {i.cantidad}× {i.nombre}{i.talla ? ` (${i.talla})` : ''}</p>
-              ))}
             </div>
 
             <div className="text-xs text-stone-500 text-center pt-1">
@@ -2028,7 +2167,7 @@ export default function Admin() {
                   <tr key={v.id || idx}>
                     <td className="py-1.5 pr-2 text-left">{v.producto_nombre}</td>
                     <td className="py-1.5 text-center">{v.cantidad}</td>
-                    <td className="py-1.5 text-right">C$ {Number(v.precio_unitario).toFixed(2)}</td>
+                      <td className="py-1.5 text-right">C$ {Number(v.precio_unitario).toFixed(2)}</td>
                     <td className="py-1.5 text-right font-medium">
                       C$ {(Number(v.cantidad) * Number(v.precio_unitario)).toFixed(2)}
                     </td>
