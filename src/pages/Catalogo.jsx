@@ -633,7 +633,9 @@ export default function Catalogo() {
         ) : vistaCategoria === 'inicio' && !hayBusqueda ? (
           <div className="space-y-10">
             {categorias.map((cat) => {
-              const itemsCat = ordenarLista(productos.filter((p) => p.categoria_id === cat.id));
+              const itemsCat = ordenarLista(
+                productos.filter((p) => p.categoria_id === cat.id && p.en_inicio)
+              );
               if (itemsCat.length === 0) return null;
               const preview = itemsCat.slice(0, 4);
 
