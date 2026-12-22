@@ -3,7 +3,7 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText, Star, Search, ClipboardList, Home
+  Printer, FileText, Star, Search, ClipboardList, Home, Truck, CheckCircle2, Receipt
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -50,6 +50,18 @@ async function comprimirImagen(file, maxWidth = 1000, calidad = 0.8) {
   });
 }
 
+const ESTADOS_ORDEN = {
+  pendiente: { label: 'Pendiente', cls: 'bg-amber-100 text-amber-800' },
+  contactado: { label: 'Contactado', cls: 'bg-blue-100 text-blue-800' },
+  facturado: { label: 'Facturado', cls: 'bg-emerald-100 text-emerald-800' },
+  en_ruta: { label: 'En ruta', cls: 'bg-indigo-100 text-indigo-800' },
+  enviado: { label: 'Enviado', cls: 'bg-purple-100 text-purple-800' },
+  entregado: { label: 'Entregado', cls: 'bg-stone-800 text-white' },
+  cancelado: { label: 'Cancelado', cls: 'bg-red-100 text-red-700' },
+};
+
+const BANCOS_NI = ['BAC Credomatic', 'Banpro', 'Lafise Bancentro', 'Ficohsa', 'Avanz', 'BDF', 'Otro'];
+
 export default function Admin() {
   const [session, setSession] = useState(null);
   const [email, setEmail] = useState('');
@@ -71,6 +83,18 @@ export default function Admin() {
   const [precioEnvioLocal, setPrecioEnvioLocal] = useState(0);
   const [precioEncomienda, setPrecioEncomienda] = useState(0);
 
+  // Modales de flujo de Órdenes
+  const [ordenEditando, setOrdenEditando] = useState(null); // editar items en Contactado
+  const [ordenFacturar, setOrdenFacturar] = useState(null); // modal de pago al Facturar
+  const [ordFormaPago, setOrdFormaPago] = useState('efectivo');
+  const [ordBanco, setOrdBanco] = useState('');
+  const [ordNumAprobacion, setOrdNumAprobacion] = useState('');
+  const [facturandoOrden, setFacturandoOrden] = useState(false);
+
+  const [ordenGuiaModal, setOrdenGuiaModal] = useState(null); // modal guía CargoTrans
+  const [ordNumeroGuia, setOrdNumeroGuia] = useState('');
+  const [ticketEnvioVista, setTicketEnvioVista] = useState(null); // modal imprimible ticket envío
+
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
 
@@ -89,7 +113,7 @@ export default function Admin() {
   const [stock, setStock] = useState(1);
 
   // Variantes por Talla + Color + Stock
-  const [variantes, setVariantes] = useState([]); // [{ talla, color, stock }]
+  const [variantes, setVariantes] = useState([]);
   const [varTalla, setVarTalla] = useState('');
   const [varColor, setVarColor] = useState('');
   const [varStock, setVarStock] = useState(1);
@@ -107,9 +131,12 @@ export default function Admin() {
   const [cliDireccion, setCliDireccion] = useState('');
   const [cliNotas, setCliNotas] = useState('');
 
-  // Venta Multi-Prenda (Factura)
+  // Venta Multi-Prenda (Tienda física -> Factura)
   const [ventaClienteId, setVentaClienteId] = useState('');
   const [ventaEstado, setVentaEstado] = useState('pagado');
+  const [ventaFormaPago, setVentaFormaPago] = useState('efectivo');
+  const [ventaBanco, setVentaBanco] = useState('');
+  const [ventaNumAprobacion, setVentaNumAprobacion] = useState('');
   const [ventaNotas, setVentaNotas] = useState('');
   const [descuentoTipo, setDescuentoTipo] = useState('monto');
   const [descuentoValor, setDescuentoValor] = useState('');
@@ -206,10 +233,199 @@ export default function Admin() {
     alert('Configuración guardada');
   }
 
-  // ---- ÓRDENES DE PEDIDO ----
+  // ---- FLUJO COMPLETO DE ÓRDENES ----
   async function cambiarEstadoOrden(id, estado) {
-    await supabase.from('ordenes').update({ estado }).eq('id', id);
+    const { error } = await supabase.from('ordenes').update({ estado }).eq('id', id);
+    if (error) {
+      alert('No se pudo cambiar el estado: ' + error.message);
+      return;
+    }
     setOrdenes((prev) => prev.map((o) => (o.id === id ? { ...o, estado } : o)));
+  }
+
+  // Guardar cambios de items en Contactado
+  async function guardarEdicionOrden(e) {
+    e.preventDefault();
+    if (!ordenEditando) return;
+    const itemsValidos = (ordenEditando.items || []).filter((i) => Number(i.cantidad) > 0);
+    const subtotalItems = itemsValidos.reduce(
+      (s, i) => s + Number(i.cantidad) * Number(i.precio),
+      0
+    );
+    const costoEnvioOrden =
+      ordenEditando.tipo_entrega === 'envio_local' ? precioEnvioLocal :
+      ordenEditando.tipo_entrega === 'encomienda' ? precioEncomienda : 0;
+    const nuevoTotal = subtotalItems + costoEnvioOrden;
+
+    const { error } = await supabase
+      .from('ordenes')
+      .update({
+        items: itemsValidos,
+        total: nuevoTotal,
+        observaciones: ordenEditando.observaciones || null,
+      })
+      .eq('id', ordenEditando.id);
+
+    if (error) {
+      alert('No se pudo actualizar la orden: ' + error.message);
+      return;
+    }
+
+    setOrdenes((prev) =>
+      prev.map((o) =>
+        o.id === ordenEditando.id
+          ? { ...o, items: itemsValidos, total: nuevoTotal, observaciones: ordenEditando.observaciones }
+          : o
+      )
+    );
+    setOrdenEditando(null);
+  }
+
+  function abrirModalFacturarOrden(orden) {
+    setOrdenFacturar(orden);
+    setOrdFormaPago(orden.forma_pago || 'efectivo');
+    setOrdBanco(orden.banco || '');
+    setOrdNumAprobacion(orden.num_aprobacion || '');
+  }
+
+  async function confirmarFacturacionOrden(e) {
+    e.preventDefault();
+    if (!ordenFacturar) return;
+
+    if (ordFormaPago === 'transferencia' && (!ordBanco.trim() || !ordNumAprobacion.trim())) {
+      alert('Para transferencia ingresa el banco y el número de aprobado/referencia.');
+      return;
+    }
+
+    setFacturandoOrden(true);
+    const items = ordenFacturar.items || [];
+    const totalOrden = Number(ordenFacturar.total) || 0;
+    const notaPago =
+      ordFormaPago === 'transferencia'
+        ? `Orden #${String(ordenFacturar.numero).padStart(4, '0')} · Transferencia (${ordBanco.trim()} - Ref: ${ordNumAprobacion.trim()})`
+        : `Orden #${String(ordenFacturar.numero).padStart(4, '0')} · ${ordFormaPago === 'tarjeta' ? 'Tarjeta' : 'Efectivo'}`;
+
+    // 1. Crear factura en public.facturas (para que aparezca en el módulo Ventas / Facturas)
+    const { data: fac, error: facErr } = await supabase
+      .from('facturas')
+      .insert([{
+        cliente_id: null,
+        subtotal: totalOrden,
+        descuento: 0,
+        total: totalOrden,
+        estado: 'pagado',
+        forma_pago: ordFormaPago,
+        banco: ordFormaPago === 'transferencia' ? ordBanco.trim() : null,
+        num_aprobacion: ordFormaPago === 'transferencia' ? ordNumAprobacion.trim() : null,
+        origen: 'orden_web',
+        notas: `${ordenFacturar.cliente_nombre} (${ordenFacturar.cliente_telefono}) · ${notaPago}`,
+      }])
+      .select('*, clientes(nombre, telefono, direccion)')
+      .single();
+
+    if (facErr || !fac) {
+      setFacturandoOrden(false);
+      alert('No se pudo crear la factura: ' + (facErr?.message || 'Error desconocido'));
+      return;
+    }
+
+    // 2. Insertar detalle en public.ventas
+    const filasVentas = items.map((i) => {
+      const prod = productos.find((p) => p.id === i.id);
+      const etiqueta = [
+        i.nombre,
+        i.codigo && `(${i.codigo})`,
+        i.talla && `Talla: ${i.talla}`,
+        i.color && `Color: ${i.color}`,
+      ].filter(Boolean).join(' ');
+      return {
+        factura_id: fac.id,
+        cliente_id: null,
+        producto_id: i.id || null,
+        producto_nombre: etiqueta,
+        cantidad: Number(i.cantidad) || 1,
+        costo_unitario: Number(prod?.costo_compra) || 0,
+        precio_unitario: Number(i.precio) || 0,
+        estado: 'pagado',
+      };
+    });
+
+    const { data: vtsInsertadas } = await supabase.from('ventas').insert(filasVentas).select();
+
+    // 3. Descontar stock en productos (incluyendo variantes)
+    for (const i of items) {
+      const prod = productos.find((p) => p.id === i.id);
+      if (!prod) continue;
+      const cant = Number(i.cantidad) || 1;
+      const vars = Array.isArray(prod.variantes) ? prod.variantes : [];
+
+      if (vars.length > 0 && (i.talla || i.color)) {
+        const nuevasVars = vars.map((v) => {
+          const coincide =
+            (v.talla || '').toLowerCase() === (i.talla || '').toLowerCase() &&
+            (v.color || '').toLowerCase() === (i.color || '').toLowerCase();
+          if (!coincide) return v;
+          return { ...v, stock: Math.max(0, (Number(v.stock) || 0) - cant) };
+        });
+        const nuevoStockTotal = nuevasVars.reduce((s, v) => s + (Number(v.stock) || 0), 0);
+        await supabase
+          .from('productos')
+          .update({ variantes: nuevasVars, stock: nuevoStockTotal })
+          .eq('id', prod.id);
+      } else {
+        const nuevoStock = Math.max(0, (Number(prod.stock) || 0) - cant);
+        await supabase.from('productos').update({ stock: nuevoStock }).eq('id', prod.id);
+      }
+    }
+
+    // 4. Actualizar orden a 'facturado' con los datos de pago y factura_id
+    await supabase
+      .from('ordenes')
+      .update({
+        estado: 'facturado',
+        forma_pago: ordFormaPago,
+        banco: ordFormaPago === 'transferencia' ? ordBanco.trim() : null,
+        num_aprobacion: ordFormaPago === 'transferencia' ? ordNumAprobacion.trim() : null,
+        factura_id: fac.id,
+      })
+      .eq('id', ordenFacturar.id);
+
+    setFacturandoOrden(false);
+    setOrdenFacturar(null);
+    await cargarTodo();
+    setFacturaVista({ ...fac, ventas: vtsInsertadas || filasVentas });
+  }
+
+  async function guardarGuiaYEnviar(e) {
+    e.preventDefault();
+    if (!ordenGuiaModal) return;
+    if (!ordNumeroGuia.trim()) {
+      alert('Ingresa el número de seguimiento / guía de CargoTrans.');
+      return;
+    }
+
+    const { error } = await supabase
+      .from('ordenes')
+      .update({
+        estado: 'enviado',
+        numero_guia: ordNumeroGuia.trim(),
+      })
+      .eq('id', ordenGuiaModal.id);
+
+    if (error) {
+      alert('No se pudo guardar el número de guía: ' + error.message);
+      return;
+    }
+
+    setOrdenes((prev) =>
+      prev.map((o) =>
+        o.id === ordenGuiaModal.id
+          ? { ...o, estado: 'enviado', numero_guia: ordNumeroGuia.trim() }
+          : o
+      )
+    );
+    setOrdenGuiaModal(null);
+    setOrdNumeroGuia('');
   }
 
   async function eliminarOrden(id) {
@@ -453,7 +669,7 @@ export default function Admin() {
     cargarTodo();
   }
 
-  // ---- VENTAS MULTI-PRENDA Y FACTURACIÓN ----
+  // ---- VENTAS EN TIENDA / FACTURACIÓN MULTI-PRENDA ----
   function agregarItemFactura() {
     const prod = productos.find((p) => p.id === selProductoId);
     if (!prod) return;
@@ -493,6 +709,11 @@ export default function Admin() {
     e.preventDefault();
     if (itemsFactura.length === 0) return;
 
+    if (ventaFormaPago === 'transferencia' && (!ventaBanco.trim() || !ventaNumAprobacion.trim())) {
+      alert('Para transferencia ingresa el banco y el número de aprobado/referencia.');
+      return;
+    }
+
     const { data: fac, error: facErr } = await supabase
       .from('facturas')
       .insert([{
@@ -501,6 +722,10 @@ export default function Admin() {
         descuento: descuentoAplicado,
         total: totalFacturaActual,
         estado: ventaEstado,
+        forma_pago: ventaFormaPago,
+        banco: ventaFormaPago === 'transferencia' ? ventaBanco.trim() : null,
+        num_aprobacion: ventaFormaPago === 'transferencia' ? ventaNumAprobacion.trim() : null,
+        origen: 'tienda',
         notas: ventaNotas.trim() || null,
       }])
       .select('*, clientes(nombre, telefono, direccion)')
@@ -536,6 +761,9 @@ export default function Admin() {
     setItemsFactura([]);
     setVentaClienteId('');
     setVentaEstado('pagado');
+    setVentaFormaPago('efectivo');
+    setVentaBanco('');
+    setVentaNumAprobacion('');
     setVentaNotas('');
     setDescuentoValor('');
     await cargarTodo();
@@ -676,7 +904,7 @@ export default function Admin() {
       )}
 
       <main className="max-w-5xl mx-auto p-4 print:hidden">
-        {/* ---- ÓRDENES DE PEDIDO + CONFIGURACIÓN DE ENVÍOS ---- */}
+        {/* ---- ÓRDENES DE PEDIDO + FLUJO COMPLETO + CONFIGURACIÓN ---- */}
         {seccion === 'ordenes' && (
           <div className="space-y-4">
             <h2 className="font-bold text-lg flex items-center gap-2">
@@ -748,6 +976,7 @@ export default function Admin() {
               <div className="space-y-3">
                 {ordenes.map((o) => {
                   const telLimpio = (o.cliente_telefono || '').replace(/\D/g, '');
+                  const infoEstado = ESTADOS_ORDEN[o.estado] || ESTADOS_ORDEN.pendiente;
                   const etiquetaEntrega =
                     o.tipo_entrega === 'retiro' ? 'Retiro en tienda' :
                     o.tipo_entrega === 'envio_local' ? 'Envío local' :
@@ -756,45 +985,54 @@ export default function Admin() {
                   return (
                     <div key={o.id} className="bg-white p-4 rounded-2xl border border-stone-200 shadow-sm space-y-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-sm">
-                            Orden #{String(o.numero).padStart(4, '0')} · {o.cliente_nombre}
-                          </p>
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-bold text-sm">
+                              Orden #{String(o.numero).padStart(4, '0')} · {o.cliente_nombre}
+                            </p>
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${infoEstado.cls}`}>
+                              {infoEstado.label}
+                            </span>
+                          </div>
                           <p className="text-xs text-stone-500">
                             {new Date(o.creado_en).toLocaleString()} · Tel: <b>{o.cliente_telefono}</b>
                           </p>
-                          <p className="text-xs text-stone-600 mt-0.5">
+                          <p className="text-xs text-stone-600">
                             <b>Entrega:</b> {etiquetaEntrega}
                             {o.direccion ? ` — ${o.direccion}` : ''}
                           </p>
+                          {o.forma_pago && (
+                            <p className="text-xs text-emerald-700">
+                              <b>Pago:</b> <span className="capitalize">{o.forma_pago}</span>
+                              {o.forma_pago === 'transferencia' && o.banco
+                                ? ` · ${o.banco} (Ref: ${o.num_aprobacion || 'N/A'})`
+                                : ''}
+                            </p>
+                          )}
+                          {o.numero_guia && (
+                            <p className="text-xs text-purple-700">
+                              <b>Guía CargoTrans:</b> {o.numero_guia}
+                            </p>
+                          )}
                           {o.observaciones && (
                             <p className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded mt-1">
                               <b>Obs:</b> {o.observaciones}
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+
+                        <div className="flex items-center gap-1.5 shrink-0">
                           {telLimpio && (
                             <a
                               href={`https://wa.me/${telLimpio.length === 8 ? '505' + telLimpio : telLimpio}`}
                               target="_blank"
                               rel="noreferrer"
                               className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-200"
-                              title="Escribir al cliente"
+                              title="Escribir al cliente por WhatsApp"
                             >
                               <MessageCircle className="w-4 h-4" />
                             </a>
                           )}
-                          <select
-                            value={o.estado}
-                            onChange={(e) => cambiarEstadoOrden(o.id, e.target.value)}
-                            className="text-xs border rounded-lg px-2 py-1.5 bg-white font-medium"
-                          >
-                            <option value="pendiente">Pendiente</option>
-                            <option value="contactado">Contactado</option>
-                            <option value="facturado">Facturado</option>
-                            <option value="cancelado">Cancelado</option>
-                          </select>
                           <button
                             onClick={() => eliminarOrden(o.id)}
                             className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
@@ -820,9 +1058,115 @@ export default function Admin() {
                           </div>
                         ))}
                         <div className="pt-2 flex justify-between font-bold text-sm">
-                          <span>Total estimado:</span>
+                          <span>Total:</span>
                           <span className="text-rose-600">C$ {Number(o.total).toFixed(2)}</span>
                         </div>
+                      </div>
+
+                      {/* Botones de acción según el estado */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {o.estado === 'pendiente' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => cambiarEstadoOrden(o.id, 'contactado')}
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold"
+                            >
+                              Marcar como Contactado
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => cambiarEstadoOrden(o.id, 'cancelado')}
+                              className="px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 rounded-lg text-xs font-medium"
+                            >
+                              Cancelar orden
+                            </button>
+                          </>
+                        )}
+
+                        {o.estado === 'contactado' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setOrdenEditando(JSON.parse(JSON.stringify(o)))}
+                              className="px-3 py-1.5 border border-stone-300 bg-white hover:bg-stone-50 rounded-lg text-xs font-semibold flex items-center gap-1"
+                            >
+                              <Pencil className="w-3.5 h-3.5" /> Editar pedido
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => abrirModalFacturarOrden(o)}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                            >
+                              <Receipt className="w-3.5 h-3.5" /> Facturar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => cambiarEstadoOrden(o.id, 'cancelado')}
+                              className="px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 rounded-lg text-xs font-medium"
+                            >
+                              Cancelar
+                            </button>
+                          </>
+                        )}
+
+                        {['facturado', 'en_ruta', 'enviado', 'entregado'].includes(o.estado) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setTicketEnvioVista(o)}
+                              className="px-3 py-1.5 border border-stone-300 bg-white hover:bg-stone-50 rounded-lg text-xs font-semibold flex items-center gap-1"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Ticket de envío
+                            </button>
+
+                            {o.factura_id && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const fac = facturas.find((f) => f.id === o.factura_id);
+                                  if (fac) setFacturaVista(fac);
+                                  else setSeccion('ventas');
+                                }}
+                                className="px-3 py-1.5 border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold flex items-center gap-1"
+                              >
+                                <FileText className="w-3.5 h-3.5" /> Ver factura
+                              </button>
+                            )}
+                          </>
+                        )}
+
+                        {o.estado === 'facturado' && o.tipo_entrega === 'encomienda' && (
+                          <button
+                            type="button"
+                            onClick={() => { setOrdenGuiaModal(o); setOrdNumeroGuia(o.numero_guia || ''); }}
+                            className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Truck className="w-3.5 h-3.5" /> Enviar (CargoTrans)
+                          </button>
+                        )}
+
+                        {o.estado === 'facturado' && o.tipo_entrega === 'envio_local' && (
+                          <button
+                            type="button"
+                            onClick={() => cambiarEstadoOrden(o.id, 'en_ruta')}
+                            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Truck className="w-3.5 h-3.5" /> Poner En ruta
+                          </button>
+                        )}
+
+                        {((o.estado === 'facturado' && o.tipo_entrega === 'retiro') ||
+                          o.estado === 'en_ruta' ||
+                          o.estado === 'enviado') && (
+                          <button
+                            type="button"
+                            onClick={() => cambiarEstadoOrden(o.id, 'entregado')}
+                            className="px-3 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Marcar Entregado
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -835,7 +1179,6 @@ export default function Admin() {
         {/* ---- PRODUCTOS ---- */}
         {seccion === 'productos' && (
           <div className="space-y-6">
-            {/* Botón desplegable para crear nuevo producto */}
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-bold text-lg">Productos ({productos.length})</h2>
               <button
@@ -997,7 +1340,6 @@ export default function Admin() {
               </form>
             )}
 
-            {/* Barra de búsqueda y selector de orden */}
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1050,9 +1392,7 @@ export default function Admin() {
                         type="button"
                         onClick={() => toggleEnInicio(p)}
                         className={`p-2 rounded-lg transition ${
-                          p.en_inicio
-                            ? 'bg-rose-50 text-rose-600'
-                            : 'text-stone-400 hover:bg-stone-100'
+                          p.en_inicio ? 'bg-rose-50 text-rose-600' : 'text-stone-400 hover:bg-stone-100'
                         }`}
                         title={p.en_inicio ? 'Quitar de la página principal' : 'Mostrar en la página principal'}
                       >
@@ -1143,15 +1483,15 @@ export default function Admin() {
           </div>
         )}
 
-        {/* ---- VENTAS / FACTURACIÓN MULTI-PRENDA ---- */}
+        {/* ---- VENTAS EN TIENDA / FACTURAS ---- */}
         {seccion === 'ventas' && (
           <div className="space-y-6">
             <form onSubmit={guardarFactura} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 space-y-4 overflow-hidden">
               <h2 className="font-bold text-lg flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-600 shrink-0" /> Nueva factura / venta
+                <FileText className="w-5 h-5 text-emerald-600 shrink-0" /> Nueva venta en tienda / Factura
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
                   value={ventaClienteId}
                   onChange={(e) => setVentaClienteId(e.target.value)}
@@ -1168,7 +1508,38 @@ export default function Admin() {
                   <option value="pagado">Pagado</option>
                   <option value="pendiente">Pendiente (Crédito)</option>
                 </select>
+                <select
+                  value={ventaFormaPago}
+                  onChange={(e) => setVentaFormaPago(e.target.value)}
+                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white"
+                >
+                  <option value="efectivo">Efectivo</option>
+                  <option value="transferencia">Transferencia</option>
+                  <option value="tarjeta">Tarjeta</option>
+                </select>
               </div>
+
+              {ventaFormaPago === 'transferencia' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <select
+                    value={ventaBanco}
+                    onChange={(e) => setVentaBanco(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    required
+                  >
+                    <option value="">Selecciona banco...</option>
+                    {BANCOS_NI.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Número de aprobado / referencia"
+                    value={ventaNumAprobacion}
+                    onChange={(e) => setVentaNumAprobacion(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    required
+                  />
+                </div>
+              )}
 
               <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-3 overflow-hidden">
                 <p className="text-xs font-semibold text-stone-500">Agregar prendas a la factura:</p>
@@ -1284,7 +1655,7 @@ export default function Admin() {
 
               <input
                 type="text"
-                placeholder="Notas o forma de pago (ej. Transferencia, Efectivo)"
+                placeholder="Notas adicionales (opcional)"
                 value={ventaNotas}
                 onChange={(e) => setVentaNotas(e.target.value)}
                 className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
@@ -1308,9 +1679,16 @@ export default function Admin() {
                     <div className="min-w-0 text-left">
                       <p className="font-semibold truncate">
                         Factura #{String(f.numero).padStart(4, '0')} · {f.clientes?.nombre || 'Contado'}
+                        {f.origen === 'orden_web' && (
+                          <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded bg-blue-100 text-blue-700 font-medium">
+                            Orden web
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-stone-500">
                         {new Date(f.creado_en).toLocaleDateString()} · {f.ventas?.length || 0} prenda(s) · Total: <b>C$ {Number(f.total).toFixed(2)}</b>
+                        {f.forma_pago ? ` · ${f.forma_pago}` : ''}
+                        {f.banco ? ` (${f.banco} - ${f.num_aprobacion || ''})` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1360,7 +1738,251 @@ export default function Admin() {
         )}
       </main>
 
-      {/* Modal de Factura Imprimible / PDF */}
+      {/* Modal 1: Editar Pedido (en estado Contactado) */}
+      {ordenEditando && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:hidden">
+          <form onSubmit={guardarEdicionOrden} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="font-bold text-base">
+                Editar Orden #{String(ordenEditando.numero).padStart(4, '0')}
+              </h3>
+              <button type="button" onClick={() => setOrdenEditando(null)}><X className="w-5 h-5" /></button>
+            </div>
+
+            <p className="text-xs text-stone-500">
+              Ajusta las cantidades o elimina prendas si el cliente retiró algo o no está disponible.
+            </p>
+
+            <div className="space-y-2">
+              {(ordenEditando.items || []).map((item, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border bg-stone-50 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold truncate">{item.nombre}</p>
+                    <p className="text-stone-500">
+                      C$ {Number(item.precio).toFixed(2)} c/u
+                      {item.talla ? ` · Talla ${item.talla}` : ''}
+                      {item.color ? ` · ${item.color}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="number"
+                      min="1"
+                      value={item.cantidad}
+                      onChange={(e) => {
+                        const cant = Math.max(1, Number(e.target.value) || 1);
+                        setOrdenEditando((prev) => ({
+                          ...prev,
+                          items: prev.items.map((it, i) => (i === idx ? { ...it, cantidad: cant } : it)),
+                        }));
+                      }}
+                      className="w-14 px-2 py-1 border rounded bg-white text-center"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOrdenEditando((prev) => ({
+                          ...prev,
+                          items: prev.items.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="p-1.5 text-red-500 hover:bg-red-50 rounded"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <textarea
+              rows="2"
+              placeholder="Observaciones..."
+              value={ordenEditando.observaciones || ''}
+              onChange={(e) => setOrdenEditando((prev) => ({ ...prev, observaciones: e.target.value }))}
+              className="w-full px-3 py-2 border rounded-lg text-sm"
+            />
+
+            <div className="flex gap-2">
+              <button type="submit" className="flex-1 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-semibold">
+                Guardar cambios
+              </button>
+              <button type="button" onClick={() => setOrdenEditando(null)} className="px-4 py-2.5 border rounded-xl text-sm">
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal 2: Facturar Orden (Forma de pago + Transferencia) */}
+      {ordenFacturar && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:hidden">
+          <form onSubmit={confirmarFacturacionOrden} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="font-bold text-base">
+                Facturar Orden #{String(ordenFacturar.numero).padStart(4, '0')}
+              </h3>
+              <button type="button" onClick={() => setOrdenFacturar(null)}><X className="w-5 h-5" /></button>
+            </div>
+
+            <p className="text-sm text-stone-600">
+              Cliente: <b>{ordenFacturar.cliente_nombre}</b> · Total: <b className="text-rose-600">C$ {Number(ordenFacturar.total).toFixed(2)}</b>
+            </p>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Forma de pago *</label>
+              <select
+                value={ordFormaPago}
+                onChange={(e) => setOrdFormaPago(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+              >
+                <option value="efectivo">Efectivo</option>
+                <option value="transferencia">Transferencia</option>
+                <option value="tarjeta">Tarjeta</option>
+              </select>
+            </div>
+
+            {ordFormaPago === 'transferencia' && (
+              <div className="space-y-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                <div>
+                  <label className="block text-xs font-semibold text-emerald-800 mb-1">Banco *</label>
+                  <select
+                    value={ordBanco}
+                    onChange={(e) => setOrdBanco(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    required
+                  >
+                    <option value="">Selecciona banco...</option>
+                    {BANCOS_NI.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-emerald-800 mb-1">Número de aprobado / referencia *</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. 00459128"
+                    value={ordNumAprobacion}
+                    onChange={(e) => setOrdNumAprobacion(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] text-stone-500">
+              Al confirmar, se creará la factura automáticamente en <b>Ventas / Facturas</b> y se descontará el stock.
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={facturandoOrden}
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold"
+              >
+                {facturandoOrden ? 'Facturando...' : 'Confirmar y facturar'}
+              </button>
+              <button type="button" onClick={() => setOrdenFacturar(null)} className="px-4 py-2.5 border rounded-xl text-sm">
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal 3: Número de seguimiento CargoTrans */}
+      {ordenGuiaModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:hidden">
+          <form onSubmit={guardarGuiaYEnviar} className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="font-bold text-base">
+                Envío CargoTrans · Orden #{String(ordenGuiaModal.numero).padStart(4, '0')}
+              </h3>
+              <button type="button" onClick={() => setOrdenGuiaModal(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Número de seguimiento / guía *</label>
+              <input
+                type="text"
+                placeholder="Ej. CT-982341"
+                value={ordNumeroGuia}
+                onChange={(e) => setOrdNumeroGuia(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg text-sm"
+                required
+              />
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-sm font-semibold">
+                Guardar y marcar Enviado
+              </button>
+              <button type="button" onClick={() => setOrdenGuiaModal(null)} className="px-4 py-2.5 border rounded-xl text-sm">
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal 4: Ticket de Envío Imprimible / PDF */}
+      {ticketEnvioVista && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:static print:bg-white print:p-0">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl space-y-3 print:shadow-none print:rounded-none print:max-w-full border-2 border-dashed border-stone-300">
+            <div className="text-center border-b pb-3">
+              <img src="/logo.png" alt="Lumé Boutique" className="h-10 mx-auto object-contain mb-1" />
+              <h2 className="font-bold text-lg">ETIQUETA DE ENVÍO</h2>
+              <p className="text-xs text-stone-500">Orden #{String(ticketEnvioVista.numero).padStart(4, '0')}</p>
+            </div>
+
+            <div className="text-sm space-y-1.5 py-2 border-b">
+              <p><b>DESTINATARIO:</b> {ticketEnvioVista.cliente_nombre}</p>
+              <p><b>TELÉFONO:</b> {ticketEnvioVista.cliente_telefono}</p>
+              <p>
+                <b>MODALIDAD:</b>{' '}
+                {ticketEnvioVista.tipo_entrega === 'encomienda'
+                  ? `Encomienda CargoTrans (${ticketEnvioVista.departamento || ''})`
+                  : ticketEnvioVista.tipo_entrega === 'envio_local'
+                    ? 'Envío local'
+                    : 'Retiro en tienda'}
+              </p>
+              {ticketEnvioVista.direccion && (
+                <p><b>DIRECCIÓN:</b> {ticketEnvioVista.direccion}</p>
+              )}
+              {ticketEnvioVista.numero_guia && (
+                <p><b>GUÍA:</b> {ticketEnvioVista.numero_guia}</p>
+              )}
+              {ticketEnvioVista.observaciones && (
+                <p className="text-xs text-stone-600"><b>OBS:</b> {ticketEnvioVista.observaciones}</p>
+              )}
+            </div>
+
+            <div className="text-xs space-y-1 border-b pb-2">
+              <p className="font-semibold text-stone-500">CONTENIDO ({(ticketEnvioVista.items || []).reduce((s, i) => s + Number(i.cantidad || 1), 0)} pzs):</p>
+              {(ticketEnvioVista.items || []).map((i, idx) => (
+                <p key={idx}>• {i.cantidad}× {i.nombre}{i.talla ? ` (${i.talla})` : ''}</p>
+              ))}
+            </div>
+
+            <div className="text-xs text-stone-500 text-center pt-1">
+              <p><b>Remite:</b> Lumé Boutique · +505 8278 8092</p>
+            </div>
+
+            <div className="flex gap-2 pt-2 print:hidden">
+              <button
+                onClick={() => window.print()}
+                className="flex-1 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium flex items-center justify-center gap-2"
+              >
+                <Printer className="w-4 h-4" /> Imprimir ticket
+              </button>
+              <button onClick={() => setTicketEnvioVista(null)} className="px-4 py-2.5 border rounded-xl text-sm">
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 5: Factura Imprimible / PDF */}
       {facturaVista && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:static print:bg-white print:p-0">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 print:shadow-none print:rounded-none print:max-w-full">
@@ -1383,6 +2005,12 @@ export default function Admin() {
               {facturaVista.clientes?.telefono && <p><b>Tel:</b> {facturaVista.clientes.telefono}</p>}
               {facturaVista.clientes?.direccion && <p><b>Dirección:</b> {facturaVista.clientes.direccion}</p>}
               <p><b>Estado:</b> <span className="capitalize">{facturaVista.estado}</span></p>
+              {facturaVista.forma_pago && (
+                <p>
+                  <b>Forma de pago:</b> <span className="capitalize">{facturaVista.forma_pago}</span>
+                  {facturaVista.banco ? ` (${facturaVista.banco} · Ref: ${facturaVista.num_aprobacion || ''})` : ''}
+                </p>
+              )}
               {facturaVista.notas && <p><b>Notas:</b> {facturaVista.notas}</p>}
             </div>
 
