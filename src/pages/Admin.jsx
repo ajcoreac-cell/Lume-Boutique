@@ -65,6 +65,7 @@ export default function Admin() {
   const [ventas, setVentas] = useState([]);
   const [facturas, setFacturas] = useState([]);
   const [ordenes, setOrdenes] = useState([]);
+  const [retiroActivo, setRetiroActivo] = useState(true);
 
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
@@ -122,7 +123,15 @@ export default function Admin() {
   }, []);
 
   async function cargarTodo() {
-    const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }, { data: ords }] = await Promise.all([
+    const [
+      { data: cats },
+      { data: prods },
+      { data: clis },
+      { data: vts },
+      { data: facs },
+      { data: ords },
+      { data: conf },
+    ] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
       supabase
         .from('productos')
@@ -133,6 +142,7 @@ export default function Admin() {
       supabase.from('ventas').select('*, clientes(nombre)').order('creado_en', { ascending: false }),
       supabase.from('facturas').select('*, clientes(nombre, telefono, direccion), ventas(*)').order('creado_en', { ascending: false }),
       supabase.from('ordenes').select('*').order('creado_en', { ascending: false }),
+      supabase.from('configuracion').select('*').eq('id', 1).maybeSingle(),
     ]);
     if (cats) setCategorias(cats);
     if (prods) {
@@ -145,6 +155,7 @@ export default function Admin() {
     if (vts) setVentas(vts);
     if (facs) setFacturas(facs);
     if (ords) setOrdenes(ords);
+    if (conf) setRetiroActivo(Boolean(conf.retiro_tienda_activo));
   }
 
   async function login(e) {
@@ -152,6 +163,23 @@ export default function Admin() {
     setAuthError('');
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (error) setAuthError(error.message);
+  }
+
+  // ---- CONFIGURACIÓN RETIRO EN TIENDA ----
+  async function toggleRetiroTienda() {
+    const nuevoValor = !retiroActivo;
+    const { error } = await supabase
+      .from('configuracion')
+      .upsert({
+        id: 1,
+        retiro_tienda_activo: nuevoValor,
+        actualizado_en: new Date().toISOString(),
+      });
+    if (error) {
+      alert('No se pudo actualizar: ' + error.message);
+      return;
+    }
+    setRetiroActivo(nuevoValor);
   }
 
   // ---- ÓRDENES DE PEDIDO ----
@@ -276,7 +304,11 @@ export default function Admin() {
 
   async function toggleActivo(prod) {
     const nuevoEstado = !prod.activo;
-    await supabase.from('productos').update({ activo: nuevoEstado }).eq('id', prod.id);
+    const { error } = await supabase.from('productos').update({ activo: nuevoEstado }).eq('id', prod.id);
+    if (error) {
+      alert('No se pudo cambiar la visibilidad: ' + error.message);
+      return;
+    }
     setProductos((prev) =>
       prev.map((item) => (item.id === prod.id ? { ...item, activo: nuevoEstado } : item))
     );
@@ -556,6 +588,30 @@ export default function Admin() {
             <h2 className="font-bold text-lg flex items-center gap-2">
               <ClipboardList className="w-5 h-5 text-rose-600" /> Órdenes de pedido recibidas
             </h2>
+
+            {/* Interruptor Retiro en tienda */}
+            <div className="bg-white p-4 rounded-2xl border border-stone-200 flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-sm">Retiro en tienda</p>
+                <p className="text-xs text-stone-500">
+                  {retiroActivo
+                    ? 'Activado: los clientes pueden elegir retirar en el local.'
+                    : 'Desactivado: solo se muestra envío local y encomienda.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={toggleRetiroTienda}
+                className={`px-4 py-2 rounded-full text-xs font-semibold transition shrink-0 ${
+                  retiroActivo
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'bg-stone-200 text-stone-700 hover:bg-stone-300'
+                }`}
+              >
+                {retiroActivo ? 'Encendido' : 'Apagado'}
+              </button>
+            </div>
+
             {ordenes.length === 0 ? (
               <div className="bg-white p-8 rounded-2xl border border-stone-200 text-center text-sm text-stone-500">
                 Aún no hay órdenes de pedido desde el catálogo.
@@ -749,13 +805,15 @@ export default function Admin() {
                 <p className="p-4 text-sm text-stone-500 text-center">No se encontraron prendas con esa búsqueda.</p>
               ) : (
                 productosFiltrados.map((p) => (
-                  <div key={p.id} className="p-3 flex items-center justify-between gap-3">
+                  <div key={p.id} className={`p-3 flex items-center justify-between gap-3 ${!p.activo ? 'opacity-60 bg-stone-50' : ''}`}>
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
                         {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" loading="lazy" className="w-full h-full object-cover" />)}
                       </div>
                       <div className="min-w-0 flex-1 text-left">
-                        <p className="font-semibold text-sm truncate">{p.nombre}</p>
+                        <p className="font-semibold text-sm truncate">
+                          {p.nombre} {!p.activo && <span className="text-[10px] font-normal text-stone-500">(Oculto)</span>}
+                        </p>
                         {p.codigo && (
                           <p className="text-[11px] text-stone-400 font-mono">Cód: {p.codigo}</p>
                         )}
@@ -776,7 +834,14 @@ export default function Admin() {
                         />
                       </button>
                       <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
-                      <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
+                      <button
+                        type="button"
+                        onClick={() => toggleActivo(p)}
+                        className="p-2 rounded-lg hover:bg-stone-100"
+                        title={p.activo ? 'Ocultar de la tienda' : 'Mostrar en la tienda'}
+                      >
+                        {p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}
+                      </button>
                       <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
