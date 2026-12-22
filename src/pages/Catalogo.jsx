@@ -33,6 +33,7 @@ export default function Catalogo() {
   const [carrito, setCarrito] = useState([]);
   const [carritoAbierto, setCarritoAbierto] = useState(false);
   const [pasoCarrito, setPasoCarrito] = useState(1); // 1 = revisar | 2 = datos | 3 = confirmado
+  const [retiroActivo, setRetiroActivo] = useState(true);
   const [ordNombre, setOrdNombre] = useState('');
   const [ordTelefono, setOrdTelefono] = useState('');
   const [ordEntrega, setOrdEntrega] = useState('retiro'); // 'envio_local' | 'encomienda' | 'retiro'
@@ -61,7 +62,7 @@ export default function Catalogo() {
 
   async function cargarDatos() {
     setCargando(true);
-    const [{ data: cats }, { data: prods, error: errProds }] = await Promise.all([
+    const [{ data: cats }, { data: prods, error: errProds }, { data: conf }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
       supabase
         .from('productos')
@@ -69,6 +70,7 @@ export default function Catalogo() {
         .eq('activo', true)
         .order('destacado', { ascending: false })
         .order('nombre', { ascending: true }),
+      supabase.from('configuracion').select('retiro_tienda_activo').eq('id', 1).maybeSingle(),
     ]);
 
     if (errProds) {
@@ -81,6 +83,11 @@ export default function Catalogo() {
         producto_media: (p.producto_media || []).sort((a, b) => a.orden - b.orden),
       }));
       setProductos(ordenados);
+    }
+    if (conf) {
+      const habilitado = Boolean(conf.retiro_tienda_activo);
+      setRetiroActivo(habilitado);
+      if (!habilitado) setOrdEntrega('envio_local');
     }
     setCargando(false);
   }
@@ -201,7 +208,7 @@ export default function Catalogo() {
     setOrdDepto('');
     setOrdDireccion('');
     setOrdObs('');
-    setOrdEntrega('retiro');
+    setOrdEntrega(retiroActivo ? 'retiro' : 'envio_local');
     setPasoCarrito(3);
   }
 
@@ -744,7 +751,7 @@ export default function Catalogo() {
         </div>
       )}
 
-      {/* Modal / Panel del Carrito en 2 pasos (estilo video) */}
+      {/* Modal / Panel del Carrito en 2 pasos */}
       {carritoAbierto && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-2xl w-full max-w-md max-h-[92vh] shadow-2xl flex flex-col overflow-hidden text-left">
@@ -866,7 +873,9 @@ export default function Catalogo() {
                   <div className="space-y-2">
                     <label className="block text-xs font-semibold text-stone-600">¿Cómo quieres recibir tu compra? *</label>
                     {[
-                      { id: 'retiro', label: 'Retirar en la tienda', desc: 'Coordinás el retiro con nuestro equipo.' },
+                      ...(retiroActivo
+                        ? [{ id: 'retiro', label: 'Retirar en la tienda', desc: 'Coordinás el retiro con nuestro equipo.' }]
+                        : []),
                       { id: 'envio_local', label: 'Envío local', desc: 'Sujeto a cobertura y programación de reparto.' },
                       { id: 'encomienda', label: 'Envío por encomienda / otro destino', desc: 'Costo de envío por confirmar.' },
                     ].map((op) => (
@@ -947,7 +956,7 @@ export default function Catalogo() {
               </form>
             )}
 
-            {/* PASO 3: Confirmación (sin redirigir a WhatsApp) */}
+            {/* PASO 3: Confirmación */}
             {pasoCarrito === 3 && (
               <div className="p-8 text-center space-y-4">
                 <CheckCircle2 className="w-14 h-14 text-emerald-500 mx-auto" />
