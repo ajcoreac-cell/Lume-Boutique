@@ -14,10 +14,23 @@ const DEPARTAMENTOS = [
   'Nueva Segovia', 'Río San Juan', 'RACCN', 'RACCS'
 ];
 
+// Obtiene el stock disponible de una combinación (talla, color)
+function obtenerStockDisponible(prod, talla = '', color = '') {
+  const vars = Array.isArray(prod?.variantes) ? prod.variantes : [];
+  if (vars.length > 0) {
+    const match = vars.find(
+      (v) =>
+        (v.talla || '').toLowerCase() === (talla || '').toLowerCase() &&
+        (v.color || '').toLowerCase() === (color || '').toLowerCase()
+    );
+    return match ? Number(match.stock) || 0 : 0;
+  }
+  return Number(prod?.stock) || 0;
+}
+
 export default function Catalogo() {
   const [productos, setProductos] = useState([]);
   const [categorias, setCategorias] = useState([]);
-  // 'inicio' = 4 por categoría | 'todas' = todo el catálogo | <id> = categoría específica
   const [vistaCategoria, setVistaCategoria] = useState('inicio');
   const [busqueda, setBusqueda] = useState('');
   const [ordenCatalogo, setOrdenCatalogo] = useState('destacados');
@@ -27,16 +40,21 @@ export default function Catalogo() {
   const [mediaIndex, setMediaIndex] = useState(0);
   const [tallaSel, setTallaSel] = useState('');
   const [colorSel, setColorSel] = useState('');
-  const [errorTalla, setErrorTalla] = useState(false);
+  const [errorSeleccion, setErrorSeleccion] = useState('');
+
+  // Aviso flotante (toast) para no abrir el carrito al agregar
+  const [aviso, setAviso] = useState(null);
 
   // Carrito estilo 2 pasos (sin WhatsApp, crea Orden en Admin)
   const [carrito, setCarrito] = useState([]);
   const [carritoAbierto, setCarritoAbierto] = useState(false);
   const [pasoCarrito, setPasoCarrito] = useState(1); // 1 = revisar | 2 = datos | 3 = confirmado
   const [retiroActivo, setRetiroActivo] = useState(true);
+  const [precioEnvioLocal, setPrecioEnvioLocal] = useState(0);
+  const [precioEncomienda, setPrecioEncomienda] = useState(0);
   const [ordNombre, setOrdNombre] = useState('');
   const [ordTelefono, setOrdTelefono] = useState('');
-  const [ordEntrega, setOrdEntrega] = useState('retiro'); // 'envio_local' | 'encomienda' | 'retiro'
+  const [ordEntrega, setOrdEntrega] = useState('retiro');
   const [ordDepto, setOrdDepto] = useState('');
   const [ordDireccion, setOrdDireccion] = useState('');
   const [ordObs, setOrdObs] = useState('');
@@ -60,6 +78,11 @@ export default function Catalogo() {
     return () => clearInterval(timer);
   }, [destacados.length]);
 
+  function mostrarAviso(texto, tipo = 'ok') {
+    setAviso({ texto, tipo });
+    setTimeout(() => setAviso(null), 2600);
+  }
+
   async function cargarDatos() {
     setCargando(true);
     const [{ data: cats }, { data: prods, error: errProds }, { data: conf }] = await Promise.all([
@@ -70,7 +93,7 @@ export default function Catalogo() {
         .eq('activo', true)
         .order('destacado', { ascending: false })
         .order('nombre', { ascending: true }),
-      supabase.from('configuracion').select('retiro_tienda_activo').eq('id', 1).maybeSingle(),
+      supabase.from('configuracion').select('*').eq('id', 1).maybeSingle(),
     ]);
 
     if (errProds) {
@@ -87,6 +110,8 @@ export default function Catalogo() {
     if (conf) {
       const habilitado = Boolean(conf.retiro_tienda_activo);
       setRetiroActivo(habilitado);
+      setPrecioEnvioLocal(Number(conf.precio_envio_local || 0));
+      setPrecioEncomienda(Number(conf.precio_encomienda || 0));
       if (!habilitado) setOrdEntrega('envio_local');
     }
     setCargando(false);
@@ -95,9 +120,25 @@ export default function Catalogo() {
   function abrirModal(prod) {
     setProductoModal(prod);
     setMediaIndex(0);
-    setTallaSel(prod.tallas?.length === 1 ? prod.tallas[0] : '');
-    setColorSel(prod.colores?.length === 1 ? prod.colores[0] : '');
-    setErrorTalla(false);
+    setErrorSeleccion('');
+
+    const vars = Array.isArray(prod.variantes) ? prod.variantes : [];
+    if (vars.length > 0) {
+      const tallasUnicas = [...new Set(vars.map((v) => v.talla).filter(Boolean))];
+      setTallaSel(tallasUnicas.length === 1 ? tallasUnicas[0] : '');
+      if (tallasUnicas.length === 1) {
+        const coloresDisp = vars
+          .filter((v) => v.talla === tallasUnicas[0] && Number(v.stock) > 0)
+          .map((v) => v.color)
+          .filter(Boolean);
+        setColorSel(coloresDisp.length === 1 ? coloresDisp[0] : '');
+      } else {
+        setColorSel('');
+      }
+    } else {
+      setTallaSel(prod.tallas?.length === 1 ? prod.tallas[0] : '');
+      setColorSel(prod.colores?.length === 1 ? prod.colores[0] : '');
+    }
   }
 
   function abrirCarrito() {
@@ -106,17 +147,56 @@ export default function Catalogo() {
     setCarritoAbierto(true);
   }
 
-  function agregarAlCarrito(prod, talla, color) {
-    if (prod.tallas?.length > 1 && !talla) {
-      setErrorTalla(true);
+  function agregarAlCarrito(prod, talla = '', color = '') {
+    const vars = Array.isArray(prod.variantes) ? prod.variantes : [];
+    const usaVariantes = vars.length > 0;
+
+    if (usaVariantes) {
+      const tallasUnicas = [...new Set(vars.map((v) => v.talla).filter(Boolean))];
+      if (tallasUnicas.length > 0 && !talla) {
+        setErrorSeleccion('Selecciona una talla primero.');
+        return;
+      }
+      const coloresDeTalla = vars
+        .filter((v) => (v.talla || '') === (talla || ''))
+        .map((v) => v.color)
+        .filter(Boolean);
+      if (coloresDeTalla.length > 0 && !color) {
+        setErrorSeleccion('Selecciona un color disponible para esa talla.');
+        return;
+      }
+    } else {
+      if (prod.tallas?.length > 1 && !talla) {
+        setErrorSeleccion('Selecciona una talla antes de agregar.');
+        return;
+      }
+      if (prod.colores?.length > 1 && !color) {
+        setErrorSeleccion('Selecciona un color antes de agregar.');
+        return;
+      }
+    }
+
+    const stockMax = obtenerStockDisponible(prod, talla, color);
+    if (stockMax <= 0) {
+      mostrarAviso('Sin stock disponible para esa opción.', 'error');
+      setErrorSeleccion('Sin stock disponible para esa opción.');
       return;
     }
 
     const clave = `${prod.id}|${talla || ''}|${color || ''}`;
+    const enCarrito = carrito.find((i) => i.clave === clave)?.cantidad || 0;
+    if (enCarrito >= stockMax) {
+      mostrarAviso(`Solo hay ${stockMax} disponible(s).`, 'error');
+      setErrorSeleccion(`Ya tienes el máximo disponible (${stockMax}) en tu pedido.`);
+      return;
+    }
+
     setCarrito((prev) => {
       const existe = prev.find((i) => i.clave === clave);
       if (existe) {
-        return prev.map((i) => (i.clave === clave ? { ...i, cantidad: i.cantidad + 1 } : i));
+        return prev.map((i) =>
+          i.clave === clave ? { ...i, cantidad: i.cantidad + 1, maxStock: stockMax } : i
+        );
       }
       return [
         ...prev,
@@ -129,20 +209,30 @@ export default function Catalogo() {
           talla: talla || '',
           color: color || '',
           cantidad: 1,
+          maxStock: stockMax,
           imagen: prod.producto_media?.[0]?.tipo === 'imagen' ? prod.producto_media[0].url : null,
         },
       ];
     });
 
+    // Cerrar modal de producto y seguir navegando (NO abre el carrito)
     setProductoModal(null);
-    setPasoCarrito(1);
-    setCarritoAbierto(true);
+    setErrorSeleccion('');
+    mostrarAviso(`"${prod.nombre}" agregado a tu pedido.`);
   }
 
   function cambiarCantidadCarrito(clave, delta) {
     setCarrito((prev) =>
       prev
-        .map((i) => (i.clave === clave ? { ...i, cantidad: i.cantidad + delta } : i))
+        .map((i) => {
+          if (i.clave !== clave) return i;
+          const nueva = i.cantidad + delta;
+          if (delta > 0 && nueva > (i.maxStock ?? Infinity)) {
+            mostrarAviso(`Solo hay ${i.maxStock} disponible(s) de "${i.nombre}".`, 'error');
+            return i;
+          }
+          return { ...i, cantidad: nueva };
+        })
         .filter((i) => i.cantidad > 0)
     );
   }
@@ -153,6 +243,10 @@ export default function Catalogo() {
 
   const totalItemsCarrito = carrito.reduce((s, i) => s + i.cantidad, 0);
   const totalCarrito = carrito.reduce((s, i) => s + i.precio * i.cantidad, 0);
+  const costoEnvio =
+    ordEntrega === 'envio_local' ? precioEnvioLocal :
+    ordEntrega === 'encomienda' ? precioEncomienda : 0;
+  const totalConEnvio = totalCarrito + costoEnvio;
 
   async function enviarOrden(e) {
     e.preventDefault();
@@ -188,7 +282,7 @@ export default function Catalogo() {
         direccion: ordEntrega !== 'retiro' ? ordDireccion.trim() || null : null,
         observaciones: ordObs.trim() || null,
         items: itemsLimpios,
-        total: totalCarrito,
+        total: totalConEnvio,
         estado: 'pendiente',
       }])
       .select('numero')
@@ -257,6 +351,13 @@ export default function Catalogo() {
   function renderTarjeta(prod) {
     const portada = prod.producto_media?.[0];
     const tieneVideo = prod.producto_media?.some((m) => m.tipo === 'video');
+    const vars = Array.isArray(prod.variantes) ? prod.variantes : [];
+    const tieneOpciones =
+      vars.length > 0 || prod.tallas?.length > 1 || prod.colores?.length > 1;
+    const stockTotal =
+      vars.length > 0
+        ? vars.reduce((s, v) => s + (Number(v.stock) || 0), 0)
+        : Number(prod.stock) || 0;
 
     return (
       <div
@@ -295,7 +396,7 @@ export default function Catalogo() {
             </span>
           )}
 
-          {prod.stock <= 0 && (
+          {stockTotal <= 0 && (
             <span className="absolute top-2 left-2 bg-stone-900/80 text-white text-xs px-2.5 py-1 rounded-full">
               Agotado
             </span>
@@ -317,14 +418,18 @@ export default function Catalogo() {
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                if (prod.tallas?.length > 1) {
+                if (stockTotal <= 0) {
+                  mostrarAviso('Producto agotado.', 'error');
+                  return;
+                }
+                if (tieneOpciones) {
                   abrirModal(prod);
                 } else {
                   agregarAlCarrito(prod, prod.tallas?.[0], prod.colores?.[0]);
                 }
               }}
-              className="p-2 bg-stone-900 text-white rounded-full hover:bg-stone-700 transition"
-              title={prod.tallas?.length > 1 ? 'Elegir talla' : 'Agregar al pedido'}
+              className="p-2 bg-stone-900 text-white rounded-full hover:bg-stone-700 transition disabled:opacity-40"
+              title={tieneOpciones ? 'Elegir talla y color' : 'Agregar al pedido'}
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -336,6 +441,17 @@ export default function Catalogo() {
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
+      {/* Aviso flotante (toast) */}
+      {aviso && (
+        <div
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full shadow-lg text-xs font-semibold text-white whitespace-nowrap transition ${
+            aviso.tipo === 'error' ? 'bg-red-600' : 'bg-stone-900'
+          }`}
+        >
+          {aviso.texto}
+        </div>
+      )}
+
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-stone-200">
         <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
@@ -429,7 +545,6 @@ export default function Catalogo() {
 
       {/* Contenido principal */}
       <main className="max-w-6xl mx-auto px-4 py-6">
-        {/* Banner de artículos destacados (solo en Inicio y sin búsqueda) */}
         {vistaCategoria === 'inicio' && !hayBusqueda && destacados.length > 0 && (() => {
           const item = destacados[bannerIndex % destacados.length];
           const portada = item.producto_media?.[0];
@@ -516,7 +631,6 @@ export default function Catalogo() {
         {cargando ? (
           <div className="text-center py-20 text-stone-500">Cargando catálogo...</div>
         ) : vistaCategoria === 'inicio' && !hayBusqueda ? (
-          /* ---- MODO INICIO: 4 artículos por cada categoría ---- */
           <div className="space-y-10">
             {categorias.map((cat) => {
               const itemsCat = ordenarLista(productos.filter((p) => p.categoria_id === cat.id));
@@ -543,7 +657,6 @@ export default function Catalogo() {
               );
             })}
 
-            {/* Productos sin categoría asignada */}
             {(() => {
               const sinCat = ordenarLista(productos.filter((p) => !p.categoria_id));
               if (sinCat.length === 0) return null;
@@ -568,7 +681,6 @@ export default function Catalogo() {
             })()}
           </div>
         ) : (
-          /* ---- MODO CATEGORÍA O BÚSQUEDA: lista completa ---- */
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <button
@@ -595,7 +707,6 @@ export default function Catalogo() {
         )}
       </main>
 
-      {/* Pie de página */}
       <footer className="max-w-6xl mx-auto px-4 py-8 mt-8 border-t border-stone-200 flex items-center justify-between text-xs text-stone-400">
         <span>© {new Date().getFullYear()} {STORE_NAME}</span>
         <Link to="/admin" className="flex items-center gap-1 hover:text-stone-700 transition">
@@ -604,158 +715,206 @@ export default function Catalogo() {
         </Link>
       </footer>
 
-      {/* Modal de detalle del producto */}
-      {productoModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          onClick={() => setProductoModal(null)}
-        >
+      {/* Modal de detalle del producto (Talla -> Color dependiente) */}
+      {productoModal && (() => {
+        const vars = Array.isArray(productoModal.variantes) ? productoModal.variantes : [];
+        const usaVariantes = vars.length > 0;
+        const tallasLista = usaVariantes
+          ? [...new Set(vars.map((v) => v.talla).filter(Boolean))]
+          : (productoModal.tallas || []);
+
+        const coloresDisponibles = usaVariantes
+          ? vars.filter((v) => (v.talla || '') === (tallaSel || '') && Number(v.stock) > 0)
+          : (productoModal.colores || []).map((c) => ({ color: c, stock: productoModal.stock }));
+
+        const stockActual = obtenerStockDisponible(productoModal, tallaSel, colorSel);
+
+        return (
           <div
-            className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden grid md:grid-cols-2 max-h-[90vh]"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+            onClick={() => setProductoModal(null)}
           >
-            <div className="relative bg-black flex items-center justify-center min-h-[300px]">
-              {productoModal.producto_media?.length > 0 ? (
-                <>
-                  {productoModal.producto_media[mediaIndex].tipo === 'video' ? (
-                    <video
-                      src={productoModal.producto_media[mediaIndex].url}
-                      controls
-                      autoPlay
-                      loop
-                      playsInline
-                      className="w-full h-full max-h-[450px] object-contain"
-                    />
-                  ) : (
-                    <img
-                      src={productoModal.producto_media[mediaIndex].url}
-                      alt={productoModal.nombre}
-                      className="w-full h-full max-h-[450px] object-contain"
-                    />
-                  )}
-                  {productoModal.producto_media.length > 1 && (
-                    <>
-                      <button
-                        onClick={() =>
-                          setMediaIndex((i) => (i === 0 ? productoModal.producto_media.length - 1 : i - 1))
-                        }
-                        className="absolute left-2 bg-white/80 p-1.5 rounded-full"
-                      >
-                        <ChevronLeft className="w-5 h-5" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          setMediaIndex((i) => (i === productoModal.producto_media.length - 1 ? 0 : i + 1))
-                        }
-                        className="absolute right-2 bg-white/80 p-1.5 rounded-full"
-                      >
-                        <ChevronRight className="w-5 h-5" />
-                      </button>
-                    </>
-                  )}
-                </>
-              ) : (
-                <span className="text-white/50 text-sm">Sin multimedia</span>
-              )}
-            </div>
-
-            <div className="p-5 flex flex-col justify-between overflow-y-auto text-left">
-              <div>
-                <div className="flex justify-between items-start">
-                  <div>
-                    <p className="text-xs text-stone-400">
-                      {productoModal.categorias?.nombre || 'General'}
-                      {productoModal.codigo ? ` · Cód: ${productoModal.codigo}` : ''}
-                    </p>
-                    <h2 className="text-xl font-bold mt-0.5">{productoModal.nombre}</h2>
-                  </div>
-                  <button onClick={() => setProductoModal(null)} className="p-1 rounded-full hover:bg-stone-100">
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <p className="text-2xl font-bold text-rose-600 mt-3">
-                  C$ {Number(productoModal.precio_venta).toFixed(2)}
-                </p>
-
-                {productoModal.descripcion && (
-                  <p className="text-sm text-stone-600 mt-3">{productoModal.descripcion}</p>
-                )}
-
-                {productoModal.tallas?.length > 0 && (
-                  <div className="mt-4">
-                    <p className="text-xs font-semibold text-stone-500 mb-1.5">
-                      Talla {productoModal.tallas.length > 1 ? '(elige una):' : ':'}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {productoModal.tallas.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => {
-                            setTallaSel(t);
-                            setErrorTalla(false);
-                          }}
-                          className={`px-3 py-1 rounded-lg text-sm border transition ${
-                            tallaSel === t
-                              ? 'bg-stone-900 text-white border-stone-900'
-                              : errorTalla
-                                ? 'border-red-400 text-red-600'
-                                : 'border-stone-300 hover:border-stone-500'
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                    {errorTalla && (
-                      <p className="text-xs text-red-600 mt-1.5">
-                        Selecciona una talla antes de agregar al pedido.
-                      </p>
+            <div
+              className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden grid md:grid-cols-2 max-h-[90vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="relative bg-black flex items-center justify-center min-h-[260px]">
+                {productoModal.producto_media?.length > 0 ? (
+                  <>
+                    {productoModal.producto_media[mediaIndex].tipo === 'video' ? (
+                      <video
+                        src={productoModal.producto_media[mediaIndex].url}
+                        controls
+                        autoPlay
+                        loop
+                        playsInline
+                        className="w-full h-full max-h-[420px] object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={productoModal.producto_media[mediaIndex].url}
+                        alt={productoModal.nombre}
+                        className="w-full h-full max-h-[420px] object-contain"
+                      />
                     )}
-                  </div>
-                )}
-
-                {productoModal.colores?.length > 0 && (
-                  <div className="mt-4">
-                    <p className="text-xs font-semibold text-stone-500 mb-1.5">Color:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {productoModal.colores.map((c) => (
+                    {productoModal.producto_media.length > 1 && (
+                      <>
                         <button
-                          key={c}
-                          type="button"
-                          onClick={() => setColorSel(c)}
-                          className={`px-3 py-1 rounded-lg text-sm border ${
-                            colorSel === c
-                              ? 'bg-stone-900 text-white border-stone-900'
-                              : 'border-stone-300 hover:border-stone-500'
-                          }`}
+                          onClick={() =>
+                            setMediaIndex((i) => (i === 0 ? productoModal.producto_media.length - 1 : i - 1))
+                          }
+                          className="absolute left-2 bg-white/80 p-1.5 rounded-full"
                         >
-                          {c}
+                          <ChevronLeft className="w-5 h-5" />
                         </button>
-                      ))}
-                    </div>
-                  </div>
+                        <button
+                          onClick={() =>
+                            setMediaIndex((i) => (i === productoModal.producto_media.length - 1 ? 0 : i + 1))
+                          }
+                          className="absolute right-2 bg-white/80 p-1.5 rounded-full"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-white/50 text-sm">Sin multimedia</span>
                 )}
               </div>
 
-              <button
-                onClick={() => agregarAlCarrito(productoModal, tallaSel, colorSel)}
-                className="w-full mt-6 py-3 bg-stone-900 hover:bg-stone-800 text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition"
-              >
-                <ShoppingCart className="w-5 h-5" />
-                Agregar al pedido
-              </button>
+              <div className="p-5 flex flex-col justify-between overflow-y-auto text-left">
+                <div>
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <p className="text-xs text-stone-400">
+                        {productoModal.categorias?.nombre || 'General'}
+                        {productoModal.codigo ? ` · Cód: ${productoModal.codigo}` : ''}
+                      </p>
+                      <h2 className="text-xl font-bold mt-0.5">{productoModal.nombre}</h2>
+                    </div>
+                    <button onClick={() => setProductoModal(null)} className="p-1 rounded-full hover:bg-stone-100">
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <p className="text-2xl font-bold text-rose-600 mt-3">
+                    C$ {Number(productoModal.precio_venta).toFixed(2)}
+                  </p>
+
+                  {productoModal.descripcion && (
+                    <p className="text-sm text-stone-600 mt-3">{productoModal.descripcion}</p>
+                  )}
+
+                  {/* Paso 1: Elegir talla */}
+                  {tallasLista.length > 0 && (
+                    <div className="mt-4">
+                      <p className="text-xs font-semibold text-stone-500 mb-1.5">
+                        Talla {tallasLista.length > 1 ? '(elige una):' : ':'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {tallasLista.map((t) => {
+                          const tieneStockTalla = usaVariantes
+                            ? vars.some((v) => v.talla === t && Number(v.stock) > 0)
+                            : true;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              disabled={!tieneStockTalla}
+                              onClick={() => {
+                                setTallaSel(t);
+                                setColorSel('');
+                                setErrorSeleccion('');
+                              }}
+                              className={`px-3 py-1 rounded-lg text-sm border transition ${
+                                !tieneStockTalla
+                                  ? 'border-stone-200 text-stone-300 line-through cursor-not-allowed'
+                                  : tallaSel === t
+                                    ? 'bg-stone-900 text-white border-stone-900'
+                                    : 'border-stone-300 hover:border-stone-500'
+                              }`}
+                            >
+                              {t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Paso 2: Colores habilitados según la talla */}
+                  {(usaVariantes ? tallasLista.length === 0 || tallaSel : productoModal.colores?.length > 0) &&
+                    coloresDisponibles.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-xs font-semibold text-stone-500 mb-1.5">Color:</p>
+                        <div className="flex flex-wrap gap-2">
+                          {coloresDisponibles.map((item) => {
+                            const c = item.color;
+                            if (!c) return null;
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => {
+                                  setColorSel(c);
+                                  setErrorSeleccion('');
+                                }}
+                                className={`px-3 py-1 rounded-lg text-sm border transition ${
+                                  colorSel === c
+                                    ? 'bg-stone-900 text-white border-stone-900'
+                                    : 'border-stone-300 hover:border-stone-500'
+                                }`}
+                              >
+                                {c} {usaVariantes ? `(${item.stock})` : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                  {usaVariantes && tallaSel && coloresDisponibles.length === 0 && (
+                    <p className="text-xs text-red-600 mt-3">
+                      No hay colores disponibles para la talla {tallaSel}.
+                    </p>
+                  )}
+
+                  {!usaVariantes && (
+                    <p className="text-xs text-stone-500 mt-3">
+                      Disponibles: <b>{productoModal.stock}</b>
+                    </p>
+                  )}
+
+                  {usaVariantes && tallaSel && colorSel && (
+                    <p className="text-xs text-stone-500 mt-3">
+                      Disponibles: <b>{stockActual}</b>
+                    </p>
+                  )}
+
+                  {errorSeleccion && (
+                    <p className="text-xs text-red-600 mt-2">{errorSeleccion}</p>
+                  )}
+                </div>
+
+                <button
+                  onClick={() => agregarAlCarrito(productoModal, tallaSel, colorSel)}
+                  disabled={usaVariantes && tallaSel && colorSel && stockActual <= 0}
+                  className="w-full mt-6 py-3 bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition"
+                >
+                  <ShoppingCart className="w-5 h-5" />
+                  Agregar al pedido
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal / Panel del Carrito en 2 pasos */}
       {carritoAbierto && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-2xl w-full max-w-md max-h-[92vh] shadow-2xl flex flex-col overflow-hidden text-left">
-            {/* Encabezado */}
             <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between bg-stone-50">
               <div className="flex items-center gap-2">
                 {pasoCarrito === 2 && (
@@ -775,7 +934,6 @@ export default function Catalogo() {
               </button>
             </div>
 
-            {/* PASO 1: Revisar y ajustar cantidades */}
             {pasoCarrito === 1 && (
               <>
                 <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -838,7 +996,6 @@ export default function Catalogo() {
               </>
             )}
 
-            {/* PASO 2: Datos del cliente y forma de entrega */}
             {pasoCarrito === 2 && (
               <form onSubmit={enviarOrden} className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -874,10 +1031,18 @@ export default function Catalogo() {
                     <label className="block text-xs font-semibold text-stone-600">¿Cómo quieres recibir tu compra? *</label>
                     {[
                       ...(retiroActivo
-                        ? [{ id: 'retiro', label: 'Retirar en la tienda', desc: 'Coordinás el retiro con nuestro equipo.' }]
+                        ? [{ id: 'retiro', label: 'Retirar en la tienda', desc: 'Sin costo de envío (C$ 0).' }]
                         : []),
-                      { id: 'envio_local', label: 'Envío local', desc: 'Sujeto a cobertura y programación de reparto.' },
-                      { id: 'encomienda', label: 'Envío por encomienda / otro destino', desc: 'Costo de envío por confirmar.' },
+                      {
+                        id: 'envio_local',
+                        label: `Envío local${precioEnvioLocal > 0 ? ` (+ C$ ${precioEnvioLocal.toFixed(2)})` : ''}`,
+                        desc: 'Sujeto a cobertura y programación de reparto.',
+                      },
+                      {
+                        id: 'encomienda',
+                        label: `Envío por encomienda${precioEncomienda > 0 ? ` (+ C$ ${precioEncomienda.toFixed(2)})` : ''}`,
+                        desc: 'A departamentos / otros destinos.',
+                      },
                     ].map((op) => (
                       <label
                         key={op.id}
@@ -940,10 +1105,16 @@ export default function Catalogo() {
                   </div>
                 </div>
 
-                <div className="p-4 border-t border-stone-200 space-y-2.5 bg-stone-50">
+                <div className="p-4 border-t border-stone-200 space-y-2 bg-stone-50">
+                  {costoEnvio > 0 && (
+                    <div className="flex justify-between text-xs text-stone-600">
+                      <span>Subtotal + envío (C$ {costoEnvio.toFixed(2)}):</span>
+                      <span>C$ {totalConEnvio.toFixed(2)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center font-bold text-base">
                     <span>Total estimado:</span>
-                    <span className="text-rose-600">C$ {totalCarrito.toFixed(2)}</span>
+                    <span className="text-rose-600">C$ {totalConEnvio.toFixed(2)}</span>
                   </div>
                   <button
                     type="submit"
@@ -956,7 +1127,6 @@ export default function Catalogo() {
               </form>
             )}
 
-            {/* PASO 3: Confirmación */}
             {pasoCarrito === 3 && (
               <div className="p-8 text-center space-y-4">
                 <CheckCircle2 className="w-14 h-14 text-emerald-500 mx-auto" />
