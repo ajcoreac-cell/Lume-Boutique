@@ -91,6 +91,7 @@ export default function Catalogo() {
         .from('productos')
         .select('*, categorias(nombre), producto_media(*)')
         .eq('activo', true)
+        .gt('stock', 0)
         .order('destacado', { ascending: false })
         .order('nombre', { ascending: true }),
       supabase.from('configuracion').select('*').eq('id', 1).maybeSingle(),
