@@ -87,6 +87,13 @@ export default function Admin() {
   const [tallas, setTallas] = useState('');
   const [colores, setColores] = useState('');
   const [stock, setStock] = useState(1);
+
+  // Variantes por Talla + Color + Stock
+  const [variantes, setVariantes] = useState([]); // [{ talla, color, stock }]
+  const [varTalla, setVarTalla] = useState('');
+  const [varColor, setVarColor] = useState('');
+  const [varStock, setVarStock] = useState(1);
+
   const [archivos, setArchivos] = useState([]);
   const [guardando, setGuardando] = useState(false);
 
@@ -227,6 +234,39 @@ export default function Admin() {
     cargarTodo();
   }
 
+  // ---- VARIANTES ----
+  function agregarVariante() {
+    const t = varTalla.trim();
+    const c = varColor.trim();
+    const s = Math.max(0, Number(varStock) || 0);
+    if (!t && !c) return;
+
+    setVariantes((prev) => {
+      const idx = prev.findIndex(
+        (v) => v.talla.toLowerCase() === t.toLowerCase() && v.color.toLowerCase() === c.toLowerCase()
+      );
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx] = { talla: t, color: c, stock: s };
+        return copia;
+      }
+      return [...prev, { talla: t, color: c, stock: s }];
+    });
+    setVarTalla('');
+    setVarColor('');
+    setVarStock(1);
+  }
+
+  function actualizarStockVariante(idx, nuevoStock) {
+    setVariantes((prev) =>
+      prev.map((v, i) => (i === idx ? { ...v, stock: Math.max(0, Number(nuevoStock) || 0) } : v))
+    );
+  }
+
+  function eliminarVariante(idx) {
+    setVariantes((prev) => prev.filter((_, i) => i !== idx));
+  }
+
   // ---- PRODUCTOS ----
   function limpiarFormProducto() {
     setEditandoId(null);
@@ -240,6 +280,10 @@ export default function Admin() {
     setTallas('');
     setColores('');
     setStock(1);
+    setVariantes([]);
+    setVarTalla('');
+    setVarColor('');
+    setVarStock(1);
     setArchivos([]);
     setFormProductoAbierto(false);
   }
@@ -256,6 +300,10 @@ export default function Admin() {
     setTallas((prod.tallas || []).join(', '));
     setColores((prod.colores || []).join(', '));
     setStock(prod.stock ?? 0);
+    setVariantes(Array.isArray(prod.variantes) ? prod.variantes : []);
+    setVarTalla('');
+    setVarColor('');
+    setVarStock(1);
     setArchivos([]);
     setFormProductoAbierto(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -273,6 +321,17 @@ export default function Admin() {
     if (!nombre.trim()) return;
     setGuardando(true);
 
+    const usaVariantes = variantes.length > 0;
+    const tallasFinal = usaVariantes
+      ? [...new Set(variantes.map((v) => v.talla).filter(Boolean))]
+      : tallas.split(',').map((s) => s.trim()).filter(Boolean);
+    const coloresFinal = usaVariantes
+      ? [...new Set(variantes.map((v) => v.color).filter(Boolean))]
+      : colores.split(',').map((s) => s.trim()).filter(Boolean);
+    const stockFinal = usaVariantes
+      ? variantes.reduce((s, v) => s + (Number(v.stock) || 0), 0)
+      : Number(stock) || 0;
+
     const payload = {
       codigo: codigo.trim() || null,
       nombre: nombre.trim(),
@@ -280,9 +339,10 @@ export default function Admin() {
       categoria_id: categoriaId || null,
       costo_compra: Number(costoCompra) || 0,
       precio_venta: Number(precioVenta) || precioSugerido,
-      tallas: tallas.split(',').map((s) => s.trim()).filter(Boolean),
-      colores: colores.split(',').map((s) => s.trim()).filter(Boolean),
-      stock: Number(stock) || 0,
+      tallas: tallasFinal,
+      colores: coloresFinal,
+      stock: stockFinal,
+      variantes: usaVariantes ? variantes : [],
     };
 
     let productoId = editandoId;
@@ -813,15 +873,90 @@ export default function Admin() {
                     className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
                     required
                   />
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 sm:col-span-2">
                     <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
                     <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
                       Sug: <b>C$ {precioSugerido}</b>
                     </button>
                   </div>
-                  <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                  <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                  <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+
+                  {/* Sección de Variantes por Talla + Color + Stock */}
+                  <div className="sm:col-span-2 p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-2.5">
+                    <p className="text-xs font-semibold text-stone-600">
+                      Variantes por Talla y Color (recomendado):
+                    </p>
+                    <div className="grid grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Talla (S, M, L)"
+                        value={varTalla}
+                        onChange={(e) => setVarTalla(e.target.value)}
+                        className="col-span-4 px-2.5 py-2 border rounded-lg text-xs bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Color (Negro)"
+                        value={varColor}
+                        onChange={(e) => setVarColor(e.target.value)}
+                        className="col-span-4 px-2.5 py-2 border rounded-lg text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Stock"
+                        value={varStock}
+                        onChange={(e) => setVarStock(e.target.value)}
+                        className="col-span-2 px-2 py-2 border rounded-lg text-xs bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={agregarVariante}
+                        className="col-span-2 bg-stone-900 text-white rounded-lg text-xs font-medium hover:bg-stone-800 flex items-center justify-center"
+                        title="Agregar variante"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {variantes.length > 0 ? (
+                      <div className="space-y-1.5 pt-1">
+                        {variantes.map((v, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border text-xs">
+                            <span className="truncate font-medium">
+                              {v.talla || 'Única'} · {v.color || 'Estándar'}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-stone-500">Stock:</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={v.stock}
+                                onChange={(e) => actualizarStockVariante(idx, e.target.value)}
+                                className="w-14 px-1.5 py-0.5 border rounded text-center"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => eliminarVariante(idx)}
+                                className="text-red-500 p-0.5"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <p className="text-[11px] text-stone-500 pt-0.5">
+                          Stock total calculado: <b>{variantes.reduce((s, v) => s + (Number(v.stock) || 0), 0)}</b>
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-stone-200">
+                        <input type="text" placeholder="Tallas (si no usas variantes)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="px-2.5 py-1.5 border rounded-lg text-xs bg-white" />
+                        <input type="text" placeholder="Colores (si no usas variantes)" value={colores} onChange={(e) => setColores(e.target.value)} className="px-2.5 py-1.5 border rounded-lg text-xs bg-white" />
+                        <input type="number" min="0" placeholder="Stock general" value={stock} onChange={(e) => setStock(e.target.value)} className="px-2.5 py-1.5 border rounded-lg text-xs bg-white" />
+                      </div>
+                    )}
+                  </div>
+
                   <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
                     <Upload className="w-4 h-4 text-stone-500 shrink-0" />
                     <span className="truncate">
