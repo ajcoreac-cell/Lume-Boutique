@@ -3,7 +3,7 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText, Star, Search, ClipboardList
+  Printer, FileText, Star, Search, ClipboardList, Home
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -405,6 +405,21 @@ export default function Admin() {
     }
     setProductos((prev) =>
       prev.map((item) => (item.id === prod.id ? { ...item, destacado: nuevoEstado } : item))
+    );
+  }
+
+  async function toggleEnInicio(prod) {
+    const nuevoEstado = !prod.en_inicio;
+    const { error } = await supabase
+      .from('productos')
+      .update({ en_inicio: nuevoEstado })
+      .eq('id', prod.id);
+    if (error) {
+      alert('No se pudo actualizar: ' + error.message);
+      return;
+    }
+    setProductos((prev) =>
+      prev.map((item) => (item.id === prod.id ? { ...item, en_inicio: nuevoEstado } : item))
     );
   }
 
@@ -1031,6 +1046,18 @@ export default function Admin() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleEnInicio(p)}
+                        className={`p-2 rounded-lg transition ${
+                          p.en_inicio
+                            ? 'bg-rose-50 text-rose-600'
+                            : 'text-stone-400 hover:bg-stone-100'
+                        }`}
+                        title={p.en_inicio ? 'Quitar de la página principal' : 'Mostrar en la página principal'}
+                      >
+                        <Home className="w-4 h-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => toggleDestacado(p)}
