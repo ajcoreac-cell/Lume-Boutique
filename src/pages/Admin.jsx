@@ -3,7 +3,7 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText, Star, Search, ClipboardList
+  Printer, FileText, Star, Search, ClipboardList, Home, Settings
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -66,6 +66,11 @@ export default function Admin() {
   const [facturas, setFacturas] = useState([]);
   const [ordenes, setOrdenes] = useState([]);
 
+  // Configuración de envíos
+  const [envioLocal, setEnvioLocal] = useState('0');
+  const [envioEncomienda, setEnvioEncomienda] = useState('0');
+  const [guardandoConfig, setGuardandoConfig] = useState(false);
+
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
 
@@ -78,6 +83,7 @@ export default function Admin() {
   const [categoriaId, setCategoriaId] = useState('');
   const [costoCompra, setCostoCompra] = useState('');
   const [precioVenta, setPrecioVenta] = useState('');
+  const [precioDescuento, setPrecioDescuento] = useState('');
   const [tallas, setTallas] = useState('');
   const [colores, setColores] = useState('');
   const [stock, setStock] = useState(1);
@@ -122,7 +128,7 @@ export default function Admin() {
   }, []);
 
   async function cargarTodo() {
-    const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }, { data: ords }] = await Promise.all([
+    const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }, { data: ords }, { data: cfg }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
       supabase
         .from('productos')
@@ -133,6 +139,7 @@ export default function Admin() {
       supabase.from('ventas').select('*, clientes(nombre)').order('creado_en', { ascending: false }),
       supabase.from('facturas').select('*, clientes(nombre, telefono, direccion), ventas(*)').order('creado_en', { ascending: false }),
       supabase.from('ordenes').select('*').order('creado_en', { ascending: false }),
+      supabase.from('configuracion').select('*').eq('id', 1).maybeSingle(),
     ]);
     if (cats) setCategorias(cats);
     if (prods) {
@@ -145,6 +152,10 @@ export default function Admin() {
     if (vts) setVentas(vts);
     if (facs) setFacturas(facs);
     if (ords) setOrdenes(ords);
+    if (cfg) {
+      setEnvioLocal(String(cfg.envio_local ?? 0));
+      setEnvioEncomienda(String(cfg.envio_encomienda ?? 0));
+    }
   }
 
   async function login(e) {
@@ -152,6 +163,26 @@ export default function Admin() {
     setAuthError('');
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (error) setAuthError(error.message);
+  }
+
+  // ---- CONFIGURACIÓN DE ENVÍOS ----
+  async function guardarConfiguracion(e) {
+    e.preventDefault();
+    setGuardandoConfig(true);
+    const { error } = await supabase
+      .from('configuracion')
+      .upsert([{
+        id: 1,
+        envio_local: Number(envioLocal) || 0,
+        envio_encomienda: Number(envioEncomienda) || 0,
+        actualizado_en: new Date().toISOString(),
+      }]);
+    setGuardandoConfig(false);
+    if (error) {
+      alert('Error guardando precios de envío: ' + error.message);
+      return;
+    }
+    alert('Precios de envío actualizados correctamente.');
   }
 
   // ---- ÓRDENES DE PEDIDO ----
@@ -192,6 +223,7 @@ export default function Admin() {
     setCategoriaId('');
     setCostoCompra('');
     setPrecioVenta('');
+    setPrecioDescuento('');
     setTallas('');
     setColores('');
     setStock(1);
@@ -207,6 +239,7 @@ export default function Admin() {
     setCategoriaId(prod.categoria_id || '');
     setCostoCompra(String(prod.costo_compra ?? ''));
     setPrecioVenta(String(prod.precio_venta ?? ''));
+    setPrecioDescuento(prod.precio_descuento ? String(prod.precio_descuento) : '');
     setTallas((prod.tallas || []).join(', '));
     setColores((prod.colores || []).join(', '));
     setStock(prod.stock ?? 0);
@@ -226,13 +259,19 @@ export default function Admin() {
     if (!nombre.trim()) return;
     setGuardando(true);
 
+    const pVenta = Number(precioVenta) || precioSugerido;
+    const pDesc = precioDescuento && Number(precioDescuento) > 0 && Number(precioDescuento) < pVenta
+      ? Number(precioDescuento)
+      : null;
+
     const payload = {
       codigo: codigo.trim() || null,
       nombre: nombre.trim(),
       descripcion: descripcion.trim() || null,
       categoria_id: categoriaId || null,
       costo_compra: Number(costoCompra) || 0,
-      precio_venta: Number(precioVenta) || precioSugerido,
+      precio_venta: pVenta,
+      precio_descuento: pDesc,
       tallas: tallas.split(',').map((s) => s.trim()).filter(Boolean),
       colores: colores.split(',').map((s) => s.trim()).filter(Boolean),
       stock: Number(stock) || 0,
@@ -297,6 +336,21 @@ export default function Admin() {
     );
   }
 
+  async function toggleEnInicio(prod) {
+    const nuevoEstado = !prod.en_inicio;
+    const { error } = await supabase
+      .from('productos')
+      .update({ en_inicio: nuevoEstado })
+      .eq('id', prod.id);
+    if (error) {
+      alert('No se pudo actualizar: ' + error.message);
+      return;
+    }
+    setProductos((prev) =>
+      prev.map((item) => (item.id === prod.id ? { ...item, en_inicio: nuevoEstado } : item))
+    );
+  }
+
   async function eliminarProducto(id) {
     if (!confirm('¿Eliminar esta prenda?')) return;
     await supabase.from('productos').delete().eq('id', id);
@@ -332,7 +386,9 @@ export default function Admin() {
     const prod = productos.find((p) => p.id === selProductoId);
     if (!prod) return;
     const cant = Math.max(1, Number(selCantidad) || 1);
-    const precio = Number(prod.precio_venta) || 0;
+    const precioBase = Number(prod.precio_venta) || 0;
+    const precioDesc = Number(prod.precio_descuento) || 0;
+    const precio = precioDesc > 0 && precioDesc < precioBase ? precioDesc : precioBase;
     const nombreConCodigo = prod.codigo ? `${prod.nombre} (${prod.codigo})` : prod.nombre;
 
     setItemsFactura((prev) => [
@@ -455,6 +511,9 @@ export default function Admin() {
           return (b.nombre || '').localeCompare(a.nombre || '');
         case 'codigo':
           return (a.codigo || '').localeCompare(b.codigo || '');
+        case 'en_inicio':
+          if (Boolean(b.en_inicio) !== Boolean(a.en_inicio)) return b.en_inicio ? 1 : -1;
+          return (a.nombre || '').localeCompare(b.nombre || '');
         case 'recientes':
           return new Date(b.creado_en) - new Date(a.creado_en);
         case 'stock_asc':
@@ -522,6 +581,7 @@ export default function Admin() {
                   { id: 'clientes', label: 'Clientes', icon: Users },
                   { id: 'ventas', label: 'Ventas / Facturas', icon: ShoppingCart },
                   { id: 'reportes', label: 'Reportes', icon: BarChart3 },
+                  { id: 'config', label: 'Envíos / Config', icon: Settings },
                 ].map(({ id, label, icon: Icon, badge }) => (
                   <button
                     key={id}
@@ -550,6 +610,46 @@ export default function Admin() {
       )}
 
       <main className="max-w-5xl mx-auto p-4 print:hidden">
+        {/* ---- ENVÍOS / CONFIGURACIÓN ---- */}
+        {seccion === 'config' && (
+          <form onSubmit={guardarConfiguracion} className="bg-white p-5 rounded-2xl border border-stone-200 max-w-md space-y-4">
+            <h2 className="font-bold text-lg flex items-center gap-2">
+              <Settings className="w-5 h-5 text-stone-700" /> Precios de envío
+            </h2>
+            <p className="text-xs text-stone-500">
+              Estos montos se muestran y suman automáticamente cuando el cliente elige el tipo de entrega en su pedido.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Envío local (C$)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={envioLocal}
+                onChange={(e) => setEnvioLocal(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Envío por encomienda (C$)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={envioEncomienda}
+                onChange={(e) => setEnvioEncomienda(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg text-sm"
+              />
+            </div>
+            <button
+              disabled={guardandoConfig}
+              className="px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium hover:bg-stone-800 disabled:opacity-50"
+            >
+              {guardandoConfig ? 'Guardando...' : 'Guardar precios de envío'}
+            </button>
+          </form>
+        )}
+
         {/* ---- ÓRDENES DE PEDIDO ---- */}
         {seccion === 'ordenes' && (
           <div className="space-y-4">
@@ -635,6 +735,12 @@ export default function Admin() {
                             </span>
                           </div>
                         ))}
+                        {Number(o.costo_envio) > 0 && (
+                          <div className="py-1.5 flex justify-between text-stone-600">
+                            <span>Costo de envío:</span>
+                            <span>C$ {Number(o.costo_envio).toFixed(2)}</span>
+                          </div>
+                        )}
                         <div className="pt-2 flex justify-between font-bold text-sm">
                           <span>Total estimado:</span>
                           <span className="text-rose-600">C$ {Number(o.total).toFixed(2)}</span>
@@ -689,13 +795,21 @@ export default function Admin() {
                     Sug: <b>C$ {precioSugerido}</b>
                   </button>
                 </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Precio con descuento (opcional)"
+                  value={precioDescuento}
+                  onChange={(e) => setPrecioDescuento(e.target.value)}
+                  className="w-full min-w-0 px-3 py-2 border border-rose-200 bg-rose-50/30 rounded-lg text-sm"
+                />
                 <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
+                <label className="w-full min-w-0 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
                   <Upload className="w-4 h-4 text-stone-500 shrink-0" />
                   <span className="truncate">
-                    {archivos.length > 0 ? `${archivos.length} archivo(s) (se comprimirán a WebP)` : 'Agregar fotos o videos (compresión automática)'}
+                    {archivos.length > 0 ? `${archivos.length} archivo(s) (WebP)` : 'Agregar fotos o videos'}
                   </span>
                   <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
                 </label>
@@ -734,6 +848,7 @@ export default function Admin() {
                 className="w-full sm:w-auto px-3 py-2 text-sm bg-white border border-stone-200 rounded-xl shrink-0"
               >
                 <option value="destacados">Destacados primero (A–Z)</option>
+                <option value="en_inicio">En inicio primero (A–Z)</option>
                 <option value="az">Nombre (A–Z)</option>
                 <option value="za">Nombre (Z–A)</option>
                 <option value="codigo">Código (A–Z)</option>
@@ -748,39 +863,65 @@ export default function Admin() {
               {productosFiltrados.length === 0 ? (
                 <p className="p-4 text-sm text-stone-500 text-center">No se encontraron prendas con esa búsqueda.</p>
               ) : (
-                productosFiltrados.map((p) => (
-                  <div key={p.id} className="p-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
-                        {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" loading="lazy" className="w-full h-full object-cover" />)}
+                productosFiltrados.map((p) => {
+                  const tieneDesc = Number(p.precio_descuento) > 0 && Number(p.precio_descuento) < Number(p.precio_venta);
+                  return (
+                    <div key={p.id} className="p-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
+                          {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" loading="lazy" className="w-full h-full object-cover" />)}
+                        </div>
+                        <div className="min-w-0 flex-1 text-left">
+                          <p className="font-semibold text-sm truncate">{p.nombre}</p>
+                          {p.codigo && (
+                            <p className="text-[11px] text-stone-400 font-mono">Cód: {p.codigo}</p>
+                          )}
+                          <p className="text-xs text-stone-500">
+                            Venta:{' '}
+                            {tieneDesc ? (
+                              <>
+                                <span className="line-through mr-1">C$ {p.precio_venta}</span>
+                                <b className="text-rose-600">C$ {p.precio_descuento}</b>
+                              </>
+                            ) : (
+                              <b className="text-rose-600">C$ {p.precio_venta}</b>
+                            )}
+                            {' '}· Stock: {p.stock}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1 text-left">
-                        <p className="font-semibold text-sm truncate">{p.nombre}</p>
-                        {p.codigo && (
-                          <p className="text-[11px] text-stone-400 font-mono">Cód: {p.codigo}</p>
-                        )}
-                        <p className="text-xs text-stone-500">Costo: C$ {p.costo_compra} · Venta: <b className="text-rose-600">C$ {p.precio_venta}</b> · Stock: {p.stock}</p>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleEnInicio(p)}
+                          className="p-2 rounded-lg hover:bg-blue-50 transition"
+                          title={p.en_inicio ? 'Quitar de Inicio' : 'Mostrar en Inicio'}
+                        >
+                          <Home
+                            className="w-4 h-4"
+                            fill={p.en_inicio ? '#2563eb' : 'none'}
+                            stroke={p.en_inicio ? '#2563eb' : '#a8a29e'}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleDestacado(p)}
+                          className="p-2 rounded-lg hover:bg-amber-50 transition"
+                          title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
+                        >
+                          <Star
+                            className="w-4 h-4"
+                            fill={p.destacado ? '#f59e0b' : 'none'}
+                            stroke={p.destacado ? '#f59e0b' : '#a8a29e'}
+                          />
+                        </button>
+                        <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
+                        <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
+                        <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleDestacado(p)}
-                        className="p-2 rounded-lg hover:bg-amber-50 transition"
-                        title={p.destacado ? 'Quitar de destacados' : 'Destacar en el banner'}
-                      >
-                        <Star
-                          className="w-4 h-4"
-                          fill={p.destacado ? '#f59e0b' : 'none'}
-                          stroke={p.destacado ? '#f59e0b' : '#a8a29e'}
-                        />
-                      </button>
-                      <button onClick={() => iniciarEdicion(p)} className="p-2 rounded-lg hover:bg-amber-50 text-amber-600" title="Editar"><Pencil className="w-4 h-4" /></button>
-                      <button onClick={() => toggleActivo(p)} className="p-2 rounded-lg hover:bg-stone-100" title="Mostrar/Ocultar">{p.activo ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-stone-400" />}</button>
-                      <button onClick={() => eliminarProducto(p.id)} className="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -877,7 +1018,13 @@ export default function Admin() {
                     onChange={(e) => {
                       setSelProductoId(e.target.value);
                       const p = productos.find((item) => item.id === e.target.value);
-                      setSelPrecio(p ? String(p.precio_venta) : '');
+                      if (p) {
+                        const base = Number(p.precio_venta) || 0;
+                        const desc = Number(p.precio_descuento) || 0;
+                        setSelPrecio(String(desc > 0 && desc < base ? desc : base));
+                      } else {
+                        setSelPrecio('');
+                      }
                     }}
                     className="w-full min-w-0 sm:col-span-6 px-3 py-2 border rounded-lg text-sm bg-white truncate"
                   >
