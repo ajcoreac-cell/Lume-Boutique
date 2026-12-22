@@ -3,9 +3,52 @@ import { supabase, calcularPrecioSugerido } from '../supabaseClient';
 import {
   Menu, X, Package, FolderTree, Users, ShoppingCart, BarChart3,
   LogOut, Plus, Trash2, Pencil, Upload, Eye, EyeOff, MessageCircle,
-  Printer, FileText, Star, Search
+  Printer, FileText, Star, Search, ClipboardList
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+
+// Comprime imágenes a WebP en el navegador antes de subirlas a Supabase
+async function comprimirImagen(file, maxWidth = 1000, calidad = 0.8) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxWidth) {
+        height = Math.round((height * maxWidth) / width);
+        width = maxWidth;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, width, height);
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            resolve(file);
+            return;
+          }
+          const nombreBase = file.name.replace(/\.[^/.]+$/, '');
+          resolve(new File([blob], `${nombreBase}.webp`, { type: 'image/webp' }));
+        },
+        'image/webp',
+        calidad
+      );
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+
+    img.src = url;
+  });
+}
 
 export default function Admin() {
   const [session, setSession] = useState(null);
@@ -21,6 +64,7 @@ export default function Admin() {
   const [clientes, setClientes] = useState([]);
   const [ventas, setVentas] = useState([]);
   const [facturas, setFacturas] = useState([]);
+  const [ordenes, setOrdenes] = useState([]);
 
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
@@ -54,7 +98,7 @@ export default function Admin() {
   const [ventaClienteId, setVentaClienteId] = useState('');
   const [ventaEstado, setVentaEstado] = useState('pagado');
   const [ventaNotas, setVentaNotas] = useState('');
-  const [descuentoTipo, setDescuentoTipo] = useState('monto'); // 'monto' | 'porcentaje'
+  const [descuentoTipo, setDescuentoTipo] = useState('monto');
   const [descuentoValor, setDescuentoValor] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]);
   const [selProductoId, setSelProductoId] = useState('');
@@ -63,6 +107,7 @@ export default function Admin() {
   const [facturaVista, setFacturaVista] = useState(null);
 
   const precioSugerido = calcularPrecioSugerido(costoCompra);
+  const ordenesPendientesCount = ordenes.filter((o) => o.estado === 'pendiente').length;
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -77,7 +122,7 @@ export default function Admin() {
   }, []);
 
   async function cargarTodo() {
-    const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }] = await Promise.all([
+    const [{ data: cats }, { data: prods }, { data: clis }, { data: vts }, { data: facs }, { data: ords }] = await Promise.all([
       supabase.from('categorias').select('*').order('nombre', { ascending: true }),
       supabase
         .from('productos')
@@ -87,6 +132,7 @@ export default function Admin() {
       supabase.from('clientes').select('*').order('nombre', { ascending: true }),
       supabase.from('ventas').select('*, clientes(nombre)').order('creado_en', { ascending: false }),
       supabase.from('facturas').select('*, clientes(nombre, telefono, direccion), ventas(*)').order('creado_en', { ascending: false }),
+      supabase.from('ordenes').select('*').order('creado_en', { ascending: false }),
     ]);
     if (cats) setCategorias(cats);
     if (prods) {
@@ -98,6 +144,7 @@ export default function Admin() {
     if (clis) setClientes(clis);
     if (vts) setVentas(vts);
     if (facs) setFacturas(facs);
+    if (ords) setOrdenes(ords);
   }
 
   async function login(e) {
@@ -105,6 +152,18 @@ export default function Admin() {
     setAuthError('');
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (error) setAuthError(error.message);
+  }
+
+  // ---- ÓRDENES DE PEDIDO ----
+  async function cambiarEstadoOrden(id, estado) {
+    await supabase.from('ordenes').update({ estado }).eq('id', id);
+    setOrdenes((prev) => prev.map((o) => (o.id === id ? { ...o, estado } : o)));
+  }
+
+  async function eliminarOrden(id) {
+    if (!confirm('¿Eliminar esta orden de pedido?')) return;
+    await supabase.from('ordenes').delete().eq('id', id);
+    setOrdenes((prev) => prev.filter((o) => o.id !== id));
   }
 
   // ---- CATEGORÍAS ----
@@ -190,11 +249,14 @@ export default function Admin() {
     if (productoId && archivos.length > 0) {
       const ordenBase = mediaActual.length;
       for (let i = 0; i < archivos.length; i++) {
-        const file = archivos[i];
-        const esVideo = file.type.startsWith('video/');
-        const ext = file.name.split('.').pop();
+        const original = archivos[i];
+        const esVideo = original.type.startsWith('video/');
+        const file = esVideo ? original : await comprimirImagen(original);
+        const ext = esVideo ? original.name.split('.').pop() : 'webp';
         const filePath = `${productoId}/${Date.now()}_${i}.${ext}`;
-        const { error: upErr } = await supabase.storage.from('catalogo').upload(filePath, file);
+        const { error: upErr } = await supabase.storage
+          .from('catalogo')
+          .upload(filePath, file, { contentType: file.type });
         if (!upErr) {
           const { data: pub } = supabase.storage.from('catalogo').getPublicUrl(filePath);
           await supabase.from('producto_media').insert([{
@@ -431,8 +493,11 @@ export default function Admin() {
     <div className="min-h-screen bg-stone-50 overflow-x-hidden text-left">
       <header className="bg-white border-b border-stone-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30 print:hidden">
         <div className="flex items-center gap-3 min-w-0">
-          <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-lg hover:bg-stone-100 shrink-0">
+          <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-lg hover:bg-stone-100 shrink-0 relative">
             <Menu className="w-5 h-5" />
+            {ordenesPendientesCount > 0 && (
+              <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-rose-600 rounded-full" />
+            )}
           </button>
           <h1 className="font-bold text-lg truncate">Lumé Boutique · Gestión</h1>
         </div>
@@ -451,20 +516,28 @@ export default function Admin() {
               </div>
               <nav className="space-y-1">
                 {[
+                  { id: 'ordenes', label: 'Órdenes de pedido', icon: ClipboardList, badge: ordenesPendientesCount },
                   { id: 'productos', label: 'Productos', icon: Package },
                   { id: 'categorias', label: 'Categorías', icon: FolderTree },
                   { id: 'clientes', label: 'Clientes', icon: Users },
                   { id: 'ventas', label: 'Ventas / Facturas', icon: ShoppingCart },
                   { id: 'reportes', label: 'Reportes', icon: BarChart3 },
-                ].map(({ id, label, icon: Icon }) => (
+                ].map(({ id, label, icon: Icon, badge }) => (
                   <button
                     key={id}
                     onClick={() => { setSeccion(id); setDrawerOpen(false); }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium ${
                       seccion === id ? 'bg-stone-900 text-white' : 'hover:bg-stone-100'
                     }`}
                   >
-                    <Icon className="w-4 h-4" /> {label}
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-4 h-4" /> {label}
+                    </span>
+                    {badge > 0 && (
+                      <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-600 text-white rounded-full">
+                        {badge}
+                      </span>
+                    )}
                   </button>
                 ))}
               </nav>
@@ -477,6 +550,104 @@ export default function Admin() {
       )}
 
       <main className="max-w-5xl mx-auto p-4 print:hidden">
+        {/* ---- ÓRDENES DE PEDIDO ---- */}
+        {seccion === 'ordenes' && (
+          <div className="space-y-4">
+            <h2 className="font-bold text-lg flex items-center gap-2">
+              <ClipboardList className="w-5 h-5 text-rose-600" /> Órdenes de pedido recibidas
+            </h2>
+            {ordenes.length === 0 ? (
+              <div className="bg-white p-8 rounded-2xl border border-stone-200 text-center text-sm text-stone-500">
+                Aún no hay órdenes de pedido desde el catálogo.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {ordenes.map((o) => {
+                  const telLimpio = (o.cliente_telefono || '').replace(/\D/g, '');
+                  const etiquetaEntrega =
+                    o.tipo_entrega === 'retiro' ? 'Retiro en tienda' :
+                    o.tipo_entrega === 'envio_local' ? 'Envío local' :
+                    `Encomienda (${o.departamento || 'Por confirmar'})`;
+
+                  return (
+                    <div key={o.id} className="bg-white p-4 rounded-2xl border border-stone-200 shadow-sm space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-sm">
+                            Orden #{String(o.numero).padStart(4, '0')} · {o.cliente_nombre}
+                          </p>
+                          <p className="text-xs text-stone-500">
+                            {new Date(o.creado_en).toLocaleString()} · Tel: <b>{o.cliente_telefono}</b>
+                          </p>
+                          <p className="text-xs text-stone-600 mt-0.5">
+                            <b>Entrega:</b> {etiquetaEntrega}
+                            {o.direccion ? ` — ${o.direccion}` : ''}
+                          </p>
+                          {o.observaciones && (
+                            <p className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded mt-1">
+                              <b>Obs:</b> {o.observaciones}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {telLimpio && (
+                            <a
+                              href={`https://wa.me/${telLimpio.length === 8 ? '505' + telLimpio : telLimpio}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-200"
+                              title="Escribir al cliente"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                            </a>
+                          )}
+                          <select
+                            value={o.estado}
+                            onChange={(e) => cambiarEstadoOrden(o.id, e.target.value)}
+                            className="text-xs border rounded-lg px-2 py-1.5 bg-white font-medium"
+                          >
+                            <option value="pendiente">Pendiente</option>
+                            <option value="contactado">Contactado</option>
+                            <option value="facturado">Facturado</option>
+                            <option value="cancelado">Cancelado</option>
+                          </select>
+                          <button
+                            onClick={() => eliminarOrden(o.id)}
+                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
+                            title="Eliminar orden"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-stone-50 rounded-xl p-2.5 divide-y divide-stone-200 text-xs">
+                        {(o.items || []).map((item, idx) => (
+                          <div key={idx} className="py-1.5 flex justify-between gap-2">
+                            <span>
+                              <b>{item.cantidad}×</b> {item.nombre}
+                              {item.codigo ? ` (${item.codigo})` : ''}
+                              {item.talla ? ` · Talla: ${item.talla}` : ''}
+                              {item.color ? ` · Color: ${item.color}` : ''}
+                            </span>
+                            <span className="font-semibold shrink-0">
+                              C$ {(Number(item.cantidad) * Number(item.precio)).toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                        <div className="pt-2 flex justify-between font-bold text-sm">
+                          <span>Total estimado:</span>
+                          <span className="text-rose-600">C$ {Number(o.total).toFixed(2)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ---- PRODUCTOS ---- */}
         {seccion === 'productos' && (
           <div className="space-y-6">
@@ -523,7 +694,9 @@ export default function Admin() {
                 <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
                 <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
                   <Upload className="w-4 h-4 text-stone-500 shrink-0" />
-                  <span className="truncate">{archivos.length > 0 ? `${archivos.length} archivo(s)` : 'Agregar fotos o videos'}</span>
+                  <span className="truncate">
+                    {archivos.length > 0 ? `${archivos.length} archivo(s) (se comprimirán a WebP)` : 'Agregar fotos o videos (compresión automática)'}
+                  </span>
                   <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
                 </label>
               </div>
@@ -539,7 +712,7 @@ export default function Admin() {
               )}
               <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
               <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
-                {guardando ? 'Guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
+                {guardando ? 'Comprimiendo y guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
               </button>
             </form>
 
@@ -579,7 +752,7 @@ export default function Admin() {
                   <div key={p.id} className="p-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
-                        {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" className="w-full h-full object-cover" />)}
+                        {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" loading="lazy" className="w-full h-full object-cover" />)}
                       </div>
                       <div className="min-w-0 flex-1 text-left">
                         <p className="font-semibold text-sm truncate">{p.nombre}</p>
@@ -695,7 +868,6 @@ export default function Admin() {
                 </select>
               </div>
 
-              {/* Agregar prendas a la factura */}
               <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-3 overflow-hidden">
                 <p className="text-xs font-semibold text-stone-500">Agregar prendas a la factura:</p>
 
@@ -735,7 +907,6 @@ export default function Admin() {
                       readOnly
                       value={selPrecio ? Number(selPrecio).toFixed(2) : '0.00'}
                       className="w-full min-w-0 pl-9 pr-3 py-2 border rounded-lg text-sm bg-stone-100 text-stone-700 font-medium cursor-not-allowed"
-                      title="Precio fijo del catálogo"
                     />
                   </div>
                 </div>
@@ -767,7 +938,6 @@ export default function Admin() {
                 )}
               </div>
 
-              {/* Descuento (Monto o Porcentaje) */}
               <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 space-y-2">
                 <p className="text-xs font-semibold text-stone-500">Descuento (opcional):</p>
                 <div className="flex gap-2">
@@ -827,7 +997,6 @@ export default function Admin() {
               </button>
             </form>
 
-            {/* Historial de facturas */}
             <div className="bg-white rounded-2xl border border-stone-200 divide-y">
               {facturas.length === 0 ? (
                 <p className="p-4 text-sm text-stone-500">Aún no hay facturas registradas.</p>
