@@ -65,12 +65,17 @@ export default function Admin() {
   const [ventas, setVentas] = useState([]);
   const [facturas, setFacturas] = useState([]);
   const [ordenes, setOrdenes] = useState([]);
+
+  // Configuración de envíos y retiro en local
   const [retiroActivo, setRetiroActivo] = useState(true);
+  const [precioEnvioLocal, setPrecioEnvioLocal] = useState(0);
+  const [precioEncomienda, setPrecioEncomienda] = useState(0);
 
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
 
-  // Producto (Crear / Editar)
+  // Producto (Crear / Editar) dentro de botón desplegable
+  const [formProductoAbierto, setFormProductoAbierto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
   const [mediaActual, setMediaActual] = useState([]);
   const [codigo, setCodigo] = useState('');
@@ -155,7 +160,11 @@ export default function Admin() {
     if (vts) setVentas(vts);
     if (facs) setFacturas(facs);
     if (ords) setOrdenes(ords);
-    if (conf) setRetiroActivo(Boolean(conf.retiro_tienda_activo));
+    if (conf) {
+      setRetiroActivo(Boolean(conf.retiro_tienda_activo));
+      setPrecioEnvioLocal(Number(conf.precio_envio_local || 0));
+      setPrecioEncomienda(Number(conf.precio_encomienda || 0));
+    }
   }
 
   async function login(e) {
@@ -165,21 +174,29 @@ export default function Admin() {
     if (error) setAuthError(error.message);
   }
 
-  // ---- CONFIGURACIÓN RETIRO EN TIENDA ----
-  async function toggleRetiroTienda() {
-    const nuevoValor = !retiroActivo;
+  // ---- CONFIGURACIÓN DE ENVÍOS Y RETIRO EN LOCAL ----
+  async function guardarConfiguracion(
+    nuevoRetiro = retiroActivo,
+    nuevoLocal = precioEnvioLocal,
+    nuevaEnc = precioEncomienda
+  ) {
     const { error } = await supabase
       .from('configuracion')
       .upsert({
         id: 1,
-        retiro_tienda_activo: nuevoValor,
+        retiro_tienda_activo: nuevoRetiro,
+        precio_envio_local: Number(nuevoLocal) || 0,
+        precio_encomienda: Number(nuevaEnc) || 0,
         actualizado_en: new Date().toISOString(),
       });
     if (error) {
-      alert('No se pudo actualizar: ' + error.message);
+      alert('No se pudo guardar la configuración: ' + error.message);
       return;
     }
-    setRetiroActivo(nuevoValor);
+    setRetiroActivo(nuevoRetiro);
+    setPrecioEnvioLocal(Number(nuevoLocal) || 0);
+    setPrecioEncomienda(Number(nuevaEnc) || 0);
+    alert('Configuración guardada');
   }
 
   // ---- ÓRDENES DE PEDIDO ----
@@ -224,6 +241,7 @@ export default function Admin() {
     setColores('');
     setStock(1);
     setArchivos([]);
+    setFormProductoAbierto(false);
   }
 
   function iniciarEdicion(prod) {
@@ -239,6 +257,7 @@ export default function Admin() {
     setColores((prod.colores || []).join(', '));
     setStock(prod.stock ?? 0);
     setArchivos([]);
+    setFormProductoAbierto(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -582,34 +601,68 @@ export default function Admin() {
       )}
 
       <main className="max-w-5xl mx-auto p-4 print:hidden">
-        {/* ---- ÓRDENES DE PEDIDO ---- */}
+        {/* ---- ÓRDENES DE PEDIDO + CONFIGURACIÓN DE ENVÍOS ---- */}
         {seccion === 'ordenes' && (
           <div className="space-y-4">
             <h2 className="font-bold text-lg flex items-center gap-2">
               <ClipboardList className="w-5 h-5 text-rose-600" /> Órdenes de pedido recibidas
             </h2>
 
-            {/* Interruptor Retiro en tienda */}
-            <div className="bg-white p-4 rounded-2xl border border-stone-200 flex items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold text-sm">Retiro en tienda</p>
-                <p className="text-xs text-stone-500">
-                  {retiroActivo
-                    ? 'Activado: los clientes pueden elegir retirar en el local.'
-                    : 'Desactivado: solo se muestra envío local y encomienda.'}
-                </p>
+            {/* Configuración de Envíos y Retiro en local */}
+            <div className="bg-white p-4 rounded-2xl border border-stone-200 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-sm">Retiro en local / tienda</p>
+                  <p className="text-xs text-stone-500">
+                    {retiroActivo
+                      ? 'Habilitado: los clientes pueden elegir retirar en el local.'
+                      : 'Deshabilitado: solo se muestra envío local y encomienda.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => guardarConfiguracion(!retiroActivo, precioEnvioLocal, precioEncomienda)}
+                  className={`px-4 py-2 rounded-full text-xs font-semibold transition shrink-0 ${
+                    retiroActivo
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-stone-200 text-stone-700 hover:bg-stone-300'
+                  }`}
+                >
+                  {retiroActivo ? 'Habilitado' : 'Deshabilitado'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={toggleRetiroTienda}
-                className={`px-4 py-2 rounded-full text-xs font-semibold transition shrink-0 ${
-                  retiroActivo
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'bg-stone-200 text-stone-700 hover:bg-stone-300'
-                }`}
-              >
-                {retiroActivo ? 'Encendido' : 'Apagado'}
-              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-stone-100 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Precio envío local (C$)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={precioEnvioLocal}
+                    onChange={(e) => setPrecioEnvioLocal(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Precio encomienda (C$)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={precioEncomienda}
+                    onChange={(e) => setPrecioEncomienda(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => guardarConfiguracion(retiroActivo, precioEnvioLocal, precioEncomienda)}
+                  className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-sm font-medium"
+                >
+                  Guardar precios
+                </button>
+              </div>
             </div>
 
             {ordenes.length === 0 ? (
@@ -707,70 +760,92 @@ export default function Admin() {
         {/* ---- PRODUCTOS ---- */}
         {seccion === 'productos' && (
           <div className="space-y-6">
-            <form onSubmit={guardarProducto} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 overflow-hidden">
-              <div className="flex items-center justify-between">
-                <h2 className="font-bold text-lg flex items-center gap-2">
-                  {editandoId ? <Pencil className="w-5 h-5 text-amber-600" /> : <Plus className="w-5 h-5 text-rose-600" />}
-                  {editandoId ? 'Editar prenda' : 'Nueva prenda'}
-                </h2>
-                {editandoId && (
-                  <button type="button" onClick={limpiarFormProducto} className="text-xs text-stone-500 underline">Cancelar edición</button>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input type="text" placeholder="Código (ej. BS03-8464)" value={codigo} onChange={(e) => setCodigo(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
-                <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
-                  <option value="">Sin categoría</option>
-                  {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-                </select>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Costo de compra (C$)"
-                  value={costoCompra}
-                  onChange={(e) => {
-                    setCostoCompra(e.target.value);
-                    if (!editandoId) {
-                      const sug = calcularPrecioSugerido(e.target.value);
-                      setPrecioVenta(sug ? String(sug) : '');
-                    }
-                  }}
-                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
-                  required
-                />
-                <div className="flex items-center gap-2 min-w-0">
-                  <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
-                  <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
-                    Sug: <b>C$ {precioSugerido}</b>
+            {/* Botón desplegable para crear nuevo producto */}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-lg">Productos ({productos.length})</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  if (formProductoAbierto && !editandoId) {
+                    setFormProductoAbierto(false);
+                  } else {
+                    limpiarFormProducto();
+                    setFormProductoAbierto(true);
+                  }
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-sm font-medium flex items-center gap-1.5 transition"
+              >
+                {formProductoAbierto && !editandoId ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {formProductoAbierto && !editandoId ? 'Cerrar formulario' : 'Nuevo producto'}
+              </button>
+            </div>
+
+            {formProductoAbierto && (
+              <form onSubmit={guardarProducto} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-bold text-lg flex items-center gap-2">
+                    {editandoId ? <Pencil className="w-5 h-5 text-amber-600" /> : <Plus className="w-5 h-5 text-rose-600" />}
+                    {editandoId ? 'Editar prenda' : 'Nueva prenda'}
+                  </h2>
+                  <button type="button" onClick={limpiarFormProducto} className="text-xs text-stone-500 underline">
+                    {editandoId ? 'Cancelar edición' : 'Cerrar'}
                   </button>
                 </div>
-                <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
-                  <Upload className="w-4 h-4 text-stone-500 shrink-0" />
-                  <span className="truncate">
-                    {archivos.length > 0 ? `${archivos.length} archivo(s) (se comprimirán a WebP)` : 'Agregar fotos o videos (compresión automática)'}
-                  </span>
-                  <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
-                </label>
-              </div>
-              {editandoId && mediaActual.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {mediaActual.map((m) => (
-                    <div key={m.id} className="relative w-16 h-20 rounded-lg overflow-hidden border">
-                      {m.tipo === 'video' ? <video src={m.url} className="w-full h-full object-cover" /> : <img src={m.url} alt="" className="w-full h-full object-cover" />}
-                      <button type="button" onClick={() => eliminarMedia(m.id)} className="absolute top-0.5 right-0.5 bg-red-600 text-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input type="text" placeholder="Código (ej. BS03-8464)" value={codigo} onChange={(e) => setCodigo(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                  <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
+                    <option value="">Sin categoría</option>
+                    {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Costo de compra (C$)"
+                    value={costoCompra}
+                    onChange={(e) => {
+                      setCostoCompra(e.target.value);
+                      if (!editandoId) {
+                        const sug = calcularPrecioSugerido(e.target.value);
+                        setPrecioVenta(sug ? String(sug) : '');
+                      }
+                    }}
+                    className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
+                    required
+                  />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                    <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
+                      Sug: <b>C$ {precioSugerido}</b>
+                    </button>
+                  </div>
+                  <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
+                    <Upload className="w-4 h-4 text-stone-500 shrink-0" />
+                    <span className="truncate">
+                      {archivos.length > 0 ? `${archivos.length} archivo(s) (se comprimirán a WebP)` : 'Agregar fotos o videos (compresión automática)'}
+                    </span>
+                    <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
+                  </label>
                 </div>
-              )}
-              <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-              <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
-                {guardando ? 'Comprimiendo y guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
-              </button>
-            </form>
+                {editandoId && mediaActual.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {mediaActual.map((m) => (
+                      <div key={m.id} className="relative w-16 h-20 rounded-lg overflow-hidden border">
+                        {m.tipo === 'video' ? <video src={m.url} className="w-full h-full object-cover" /> : <img src={m.url} alt="" className="w-full h-full object-cover" />}
+                        <button type="button" onClick={() => eliminarMedia(m.id)} className="absolute top-0.5 right-0.5 bg-red-600 text-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+                  {guardando ? 'Comprimiendo y guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
+                </button>
+              </form>
+            )}
 
             {/* Barra de búsqueda y selector de orden */}
             <div className="flex flex-col sm:flex-row gap-2">
