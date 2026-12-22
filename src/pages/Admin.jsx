@@ -74,7 +74,8 @@ export default function Admin() {
   // Categoría
   const [nuevaCat, setNuevaCat] = useState('');
 
-  // Producto (Crear / Editar)
+  // Producto (Crear / Editar) dentro de un submenú/modal oculto por defecto
+  const [mostrarFormProducto, setMostrarFormProducto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
   const [mediaActual, setMediaActual] = useState([]);
   const [codigo, setCodigo] = useState('');
@@ -230,6 +231,12 @@ export default function Admin() {
     setArchivos([]);
   }
 
+  function abrirNuevoProducto() {
+    limpiarFormProducto();
+    setMostrarFormProducto(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function iniciarEdicion(prod) {
     setEditandoId(prod.id);
     setMediaActual(prod.producto_media || []);
@@ -244,7 +251,13 @@ export default function Admin() {
     setColores((prod.colores || []).join(', '));
     setStock(prod.stock ?? 0);
     setArchivos([]);
+    setMostrarFormProducto(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function cerrarFormProducto() {
+    limpiarFormProducto();
+    setMostrarFormProducto(false);
   }
 
   async function eliminarMedia(mediaId) {
@@ -308,7 +321,7 @@ export default function Admin() {
       }
     }
 
-    limpiarFormProducto();
+    cerrarFormProducto();
     setGuardando(false);
     cargarTodo();
   }
@@ -354,7 +367,7 @@ export default function Admin() {
   async function eliminarProducto(id) {
     if (!confirm('¿Eliminar esta prenda?')) return;
     await supabase.from('productos').delete().eq('id', id);
-    if (editandoId === id) limpiarFormProducto();
+    if (editandoId === id) cerrarFormProducto();
     cargarTodo();
   }
 
@@ -756,79 +769,101 @@ export default function Admin() {
 
         {/* ---- PRODUCTOS ---- */}
         {seccion === 'productos' && (
-          <div className="space-y-6">
-            <form onSubmit={guardarProducto} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 overflow-hidden">
-              <div className="flex items-center justify-between">
-                <h2 className="font-bold text-lg flex items-center gap-2">
-                  {editandoId ? <Pencil className="w-5 h-5 text-amber-600" /> : <Plus className="w-5 h-5 text-rose-600" />}
-                  {editandoId ? 'Editar prenda' : 'Nueva prenda'}
-                </h2>
-                {editandoId && (
-                  <button type="button" onClick={limpiarFormProducto} className="text-xs text-stone-500 underline">Cancelar edición</button>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input type="text" placeholder="Código (ej. BS03-8464)" value={codigo} onChange={(e) => setCodigo(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
-                <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
-                  <option value="">Sin categoría</option>
-                  {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-                </select>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Costo de compra (C$)"
-                  value={costoCompra}
-                  onChange={(e) => {
-                    setCostoCompra(e.target.value);
-                    if (!editandoId) {
-                      const sug = calcularPrecioSugerido(e.target.value);
-                      setPrecioVenta(sug ? String(sug) : '');
-                    }
-                  }}
-                  className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
-                  required
-                />
-                <div className="flex items-center gap-2 min-w-0">
-                  <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
-                  <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
-                    Sug: <b>C$ {precioSugerido}</b>
+          <div className="space-y-4">
+            {/* Encabezado compacto con botón para desplegar el formulario */}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-lg flex items-center gap-2">
+                <Package className="w-5 h-5 text-stone-700" /> Productos ({productos.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => (mostrarFormProducto ? cerrarFormProducto() : abrirNuevoProducto())}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition shrink-0 ${
+                  mostrarFormProducto
+                    ? 'bg-stone-200 text-stone-800 hover:bg-stone-300'
+                    : 'bg-stone-900 text-white hover:bg-stone-800'
+                }`}
+              >
+                {mostrarFormProducto ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {mostrarFormProducto ? 'Cerrar' : 'Agregar'}
+              </button>
+            </div>
+
+            {/* Submenú / Formulario desplegable (solo se muestra al tocar Agregar o Editar) */}
+            {mostrarFormProducto && (
+              <form onSubmit={guardarProducto} className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    {editandoId ? <Pencil className="w-4 h-4 text-amber-600" /> : <Plus className="w-4 h-4 text-rose-600" />}
+                    {editandoId ? 'Editar prenda' : 'Nueva prenda'}
+                  </h3>
+                  <button type="button" onClick={cerrarFormProducto} className="text-xs text-stone-500 underline">
+                    Cancelar
                   </button>
                 </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Precio con descuento (opcional)"
-                  value={precioDescuento}
-                  onChange={(e) => setPrecioDescuento(e.target.value)}
-                  className="w-full min-w-0 px-3 py-2 border border-rose-200 bg-rose-50/30 rounded-lg text-sm"
-                />
-                <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-                <label className="w-full min-w-0 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
-                  <Upload className="w-4 h-4 text-stone-500 shrink-0" />
-                  <span className="truncate">
-                    {archivos.length > 0 ? `${archivos.length} archivo(s) (WebP)` : 'Agregar fotos o videos'}
-                  </span>
-                  <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
-                </label>
-              </div>
-              {editandoId && mediaActual.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {mediaActual.map((m) => (
-                    <div key={m.id} className="relative w-16 h-20 rounded-lg overflow-hidden border">
-                      {m.tipo === 'video' ? <video src={m.url} className="w-full h-full object-cover" /> : <img src={m.url} alt="" className="w-full h-full object-cover" />}
-                      <button type="button" onClick={() => eliminarMedia(m.id)} className="absolute top-0.5 right-0.5 bg-red-600 text-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input type="text" placeholder="Código (ej. BS03-8464)" value={codigo} onChange={(e) => setCodigo(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="text" placeholder="Nombre de la prenda" value={nombre} onChange={(e) => setNombre(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                  <select value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm bg-white">
+                    <option value="">Sin categoría</option>
+                    {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Costo de compra (C$)"
+                    value={costoCompra}
+                    onChange={(e) => {
+                      setCostoCompra(e.target.value);
+                      if (!editandoId) {
+                        const sug = calcularPrecioSugerido(e.target.value);
+                        setPrecioVenta(sug ? String(sug) : '');
+                      }
+                    }}
+                    className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm"
+                    required
+                  />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input type="number" step="0.01" placeholder="Precio de venta (C$)" value={precioVenta} onChange={(e) => setPrecioVenta(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" required />
+                    <button type="button" onClick={() => setPrecioVenta(String(precioSugerido))} className="text-xs text-rose-600 whitespace-nowrap hover:underline shrink-0">
+                      Sug: <b>C$ {precioSugerido}</b>
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Precio con descuento (opcional)"
+                    value={precioDescuento}
+                    onChange={(e) => setPrecioDescuento(e.target.value)}
+                    className="w-full min-w-0 px-3 py-2 border border-rose-200 bg-rose-50/30 rounded-lg text-sm"
+                  />
+                  <input type="text" placeholder="Tallas (ej. S, M, L)" value={tallas} onChange={(e) => setTallas(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="text" placeholder="Colores (ej. Negro, Beige)" value={colores} onChange={(e) => setColores(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <input type="number" placeholder="Stock" value={stock} onChange={(e) => setStock(e.target.value)} className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                  <label className="w-full min-w-0 sm:col-span-2 flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm cursor-pointer hover:bg-stone-50">
+                    <Upload className="w-4 h-4 text-stone-500 shrink-0" />
+                    <span className="truncate">
+                      {archivos.length > 0 ? `${archivos.length} archivo(s) (WebP)` : 'Agregar fotos o videos'}
+                    </span>
+                    <input type="file" multiple accept="image/*,video/*" onChange={(e) => setArchivos(Array.from(e.target.files))} className="hidden" />
+                  </label>
                 </div>
-              )}
-              <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
-              <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
-                {guardando ? 'Comprimiendo y guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
-              </button>
-            </form>
+                {editandoId && mediaActual.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {mediaActual.map((m) => (
+                      <div key={m.id} className="relative w-16 h-20 rounded-lg overflow-hidden border">
+                        {m.tipo === 'video' ? <video src={m.url} className="w-full h-full object-cover" /> : <img src={m.url} alt="" className="w-full h-full object-cover" />}
+                        <button type="button" onClick={() => eliminarMedia(m.id)} className="absolute top-0.5 right-0.5 bg-red-600 text-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <textarea placeholder="Descripción (opcional)" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows="2" className="w-full min-w-0 px-3 py-2 border rounded-lg text-sm" />
+                <button disabled={guardando} className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+                  {guardando ? 'Comprimiendo y guardando...' : editandoId ? 'Actualizar prenda' : 'Guardar prenda'}
+                </button>
+              </form>
+            )}
 
             {/* Barra de búsqueda y selector de orden */}
             <div className="flex flex-col sm:flex-row gap-2">
@@ -859,6 +894,7 @@ export default function Admin() {
               </select>
             </div>
 
+            {/* Lista de productos optimizada para móvil */}
             <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden divide-y divide-stone-100">
               {productosFiltrados.length === 0 ? (
                 <p className="p-4 text-sm text-stone-500 text-center">No se encontraron prendas con esa búsqueda.</p>
@@ -866,17 +902,17 @@ export default function Admin() {
                 productosFiltrados.map((p) => {
                   const tieneDesc = Number(p.precio_descuento) > 0 && Number(p.precio_descuento) < Number(p.precio_venta);
                   return (
-                    <div key={p.id} className="p-3 flex items-center justify-between gap-3">
+                    <div key={p.id} className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="w-12 h-14 bg-stone-100 rounded-lg overflow-hidden shrink-0">
+                        <div className="w-14 h-16 bg-stone-100 rounded-lg overflow-hidden shrink-0">
                           {p.producto_media?.[0] && (p.producto_media[0].tipo === 'video' ? <video src={p.producto_media[0].url} className="w-full h-full object-cover" /> : <img src={p.producto_media[0].url} alt="" loading="lazy" className="w-full h-full object-cover" />)}
                         </div>
                         <div className="min-w-0 flex-1 text-left">
-                          <p className="font-semibold text-sm truncate">{p.nombre}</p>
+                          <p className="font-semibold text-sm leading-snug line-clamp-2">{p.nombre}</p>
                           {p.codigo && (
-                            <p className="text-[11px] text-stone-400 font-mono">Cód: {p.codigo}</p>
+                            <p className="text-[11px] text-stone-400 font-mono truncate">Cód: {p.codigo}</p>
                           )}
-                          <p className="text-xs text-stone-500">
+                          <p className="text-xs text-stone-500 mt-0.5">
                             Venta:{' '}
                             {tieneDesc ? (
                               <>
@@ -890,7 +926,8 @@ export default function Admin() {
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      {/* Barra de botones: en móvil baja limpia y con todo el ancho */}
+                      <div className="flex items-center justify-around sm:justify-end gap-1 pt-2 sm:pt-0 border-t sm:border-t-0 border-stone-100 shrink-0">
                         <button
                           type="button"
                           onClick={() => toggleEnInicio(p)}
